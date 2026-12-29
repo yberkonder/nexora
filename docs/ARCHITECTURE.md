@@ -190,6 +190,15 @@ c:\AI\Gemini\NEXORA\
   - [x] **Batch Processing (`src/features/batch/`):** Çoklu PDF/görsel kuyruğu, Drag & Drop + Kütüphane + Google Drive, Merge/Split/Rotate/Delete/Reverse/Compress/PDF↔Görsel/Filigran/Sayfa No/Üst-Altbilgi/Metadata/OCR/Adlandırma, hata izolasyonu, Duraklat/İptal, tekil ve ZIP indirme
   - [x] **Advanced Search (`src/features/search/` + `searchIndexRepository.ts`):** Kalıcı offline `searchIndex` (PDF metin, OCR, defter içeriği, açıklama/not, başlık, etiket), tarih/tür/kaynak/klasör/bölüm filtreleri, `<mark>` vurgulama, doğrudan Workspace sayfasına atlama, isteğe bağlı kaynak gösterimli AI Anlamsal Arama
   - [x] **Export Center (`src/features/export-center/`):** PDF (düzenlenmiş, orijinal, seçili sayfa, birleşik, sıkıştırılmış, AES-256-GCM şifreli paket), Notebook (PDF/PNG/JPG/DOCX/Markdown + kayıp uyarıları), PDF→DOCX/XLSX, Görsel→PDF, Çalışma Alanı ZIP paketi ve doğrulanabilir tam NEXORA ZIP yedekleme/geri yükleme
+- [x] **Advanced PDF Modification Engine (FAZ 2–10, `src/features/pdf-center/engine/`)**
+  - [x] `textEditingEngine.ts`, `imageEditingEngine.ts`, `objectEditingEngine.ts` (kalın/italik/altı çizili, satır aralığı, hizalama/dağıtma, gruplama, kilitleme, z-index, PDF gömülü görsel tespiti)
+  - [x] `findReplaceEngine.ts` (native vs OCR ayrık Bul & Değiştir + önizleme)
+  - [x] `pageManagementEngine.ts` (A4/A3/A5/Letter/Legal boyutlandırma, 2-up/4-up N-up, sayfa bölme, dış PDF’den sayfa alma)
+  - [x] `layerEngine.ts` (8 standart katman + özel katman + PDF.js OCG algılama; *not: `pdf-lib` yeni OCG yazmadığından dışa aktarmada görünür katmanlar birleştirilir*)
+  - [x] `measurementEngine.ts` (2 nokta ölçek kalibrasyonu, kalibrasyonsuz ölçüm koruması, mesafe/çap/yarıçap/açı/alan/çevre, GD&T sembol kütüphanesi, `.md` inceleme raporu)
+  - [x] `securityEngine.ts` & `optimizationEngine.ts` (hassas bilgi tarama, metadata temizleme, **gerçek kalıcı raster redaksiyon + çıktı metin doğrulaması**, yapı kontrolü, kalite/DPI sıkıştırma)
+  - [x] `cleanupEngine.ts` (boş sayfa tespiti, auto-crop, font/link analizi, koordinat tabanlı tablo → XLSX)
+  - [x] `historyEngine.ts` (dosya kopyalamadan komut/snapshot tabanlı Undo/Redo, adıma atlama ve kayıt noktaları)
 
 ---
 

@@ -220,6 +220,9 @@ export function PdfTextEditLayer({
                   onChange={(e) => updateEdit(edit.id, { color: e.target.value })}
                   style={{ width: 20, height: 18, border: 'none', background: 'transparent', padding: 0 }}
                 />
+                <button type="button" onClick={() => updateEdit(edit.id, { bold: !edit.bold })} style={{ fontWeight: 700, color: edit.bold ? '#BAE0FD' : '#9EB0C9', padding: '0 3px' }} title="Kalın">B</button>
+                <button type="button" onClick={() => updateEdit(edit.id, { italic: !edit.italic })} style={{ fontStyle: 'italic', color: edit.italic ? '#BAE0FD' : '#9EB0C9', padding: '0 3px' }} title="İtalik">I</button>
+                <button type="button" onClick={() => updateEdit(edit.id, { underline: !edit.underline })} style={{ textDecoration: 'underline', color: edit.underline ? '#BAE0FD' : '#9EB0C9', padding: '0 3px' }} title="Altı Çizili">U</button>
                 <button type="button" onClick={() => updateEdit(edit.id, { align: 'left' })} style={{ color: edit.align === 'left' ? '#BAE0FD' : '#9EB0C9' }}>
                   <AlignLeft size={12} />
                 </button>
@@ -268,8 +271,11 @@ export function PdfTextEditLayer({
                   color: edit.color,
                   fontFamily: FONT_STACK[edit.fontFamily],
                   fontSize: edit.fontSize,
+                  fontWeight: edit.bold ? 700 : 400,
+                  fontStyle: edit.italic ? 'italic' : 'normal',
+                  textDecoration: edit.underline ? 'underline' : 'none',
                   textAlign: edit.align,
-                  lineHeight: 1.25,
+                  lineHeight: edit.lineHeight ?? 1.25,
                   padding: '1px 2px',
                   overflow: 'hidden',
                 }}

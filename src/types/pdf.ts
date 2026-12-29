@@ -27,6 +27,14 @@ export interface PdfTextEdit {
   fontSize: number;
   color: string;
   align: 'left' | 'center' | 'right';
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  lineHeight?: number;
+  locked?: boolean;
+  groupId?: string;
+  zIndex?: number;
+  layerId?: string;
   /** Sampled background color used to cleanly mask original/OCR text region */
   bgColor: string;
   updatedAt: number;
@@ -41,6 +49,27 @@ export interface PdfShape {
   height: number;
   color: string;
   strokeWidth: number;
+  rotation?: number;
+  locked?: boolean;
+  groupId?: string;
+  zIndex?: number;
+  layerId?: string;
+}
+
+export interface PdfImageObject {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dataUrl: string;
+  opacity: number;
+  rotation: number;
+  crop?: { top: number; right: number; bottom: number; left: number };
+  locked?: boolean;
+  groupId?: string;
+  zIndex?: number;
+  layerId?: string;
 }
 
 export interface PdfSignaturePlacement {
@@ -50,6 +79,8 @@ export interface PdfSignaturePlacement {
   width: number;
   height: number;
   dataUrl: string;
+  locked?: boolean;
+  layerId?: string;
 }
 
 export interface PdfCropBox {
@@ -58,6 +89,74 @@ export interface PdfCropBox {
   right: number;
   bottom: number;
   left: number;
+}
+
+export type PdfLayerKind =
+  | 'original'
+  | 'text-editing'
+  | 'annotations'
+  | 'images'
+  | 'measurements'
+  | 'drawings'
+  | 'watermarks'
+  | 'user-content'
+  | 'custom';
+
+export interface PdfLayer {
+  id: string;
+  name: string;
+  kind: PdfLayerKind;
+  visible: boolean;
+  locked: boolean;
+  order: number;
+}
+
+export type MeasurementUnit = 'mm' | 'cm' | 'm' | 'in';
+
+export interface PdfScaleCalibration {
+  p1: { x: number; y: number };
+  p2: { x: number; y: number };
+  realDistance: number;
+  unit: MeasurementUnit;
+  pixelsPerUnit: number;
+  calibratedAt: number;
+}
+
+export type PdfMeasurementKind = 'distance' | 'diameter' | 'radius' | 'angle' | 'area' | 'perimeter' | 'polyline';
+
+export interface PdfMeasurement {
+  id: string;
+  kind: PdfMeasurementKind;
+  points: Array<{ x: number; y: number }>;
+  value: number;
+  unit: string;
+  label: string;
+  color: string;
+  layerId?: string;
+}
+
+export interface PdfTechnicalSymbol {
+  id: string;
+  symbolKey: string;
+  glyph: string;
+  label: string;
+  note: string;
+  x: number;
+  y: number;
+  size: number;
+  color: string;
+  layerId?: string;
+}
+
+export interface PdfRedactionRect {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  reason?: string;
+  /** Matched text captured before burning into pixels for post-redaction verification */
+  matchedText?: string;
 }
 
 export interface PdfRecord {
@@ -110,7 +209,13 @@ export interface PdfPageAnnotation {
   notes: PdfNote[];
   textEdits?: PdfTextEdit[];
   shapes?: PdfShape[];
+  images?: PdfImageObject[];
   signatures?: PdfSignaturePlacement[];
+  layers?: PdfLayer[];
+  measurements?: PdfMeasurement[];
+  calibration?: PdfScaleCalibration;
+  symbols?: PdfTechnicalSymbol[];
+  redactions?: PdfRedactionRect[];
   crop?: PdfCropBox;
   /** Logical page dimensions when the annotation coordinates were captured */
   coordWidth?: number;

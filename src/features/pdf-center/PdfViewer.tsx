@@ -57,6 +57,18 @@ import { StylusToolbar } from '../stylus/components/StylusToolbar';
 import { StylusCanvas, type StylusCanvasHandle } from '../stylus/engine/StylusCanvas';
 import type { Stroke } from '../stylus/engine/types';
 import { NEXORA_TRANSFER_MIME, serializeTransferPayload } from '../workspace/transfer';
+import { EditingToolbar, type DrawerTab, type StudioToolMode } from './components/EditingToolbar';
+import { PdfEngineeringLayer } from './components/PdfEngineeringLayer';
+import { PdfModificationDrawer } from './components/PdfModificationDrawer';
+import { PdfHistoryEngine } from './engine/historyEngine';
+import { createImageObject } from './engine/imageEditingEngine';
+import {
+  calibrateScale,
+  measureAngleDegrees,
+  measureDiameterRadius,
+  measureDistance,
+  measurePolygonAreaPerimeter,
+} from './engine/measurementEngine';
 import { buildEditedPdfBytes, exportAnnotatedPdf } from './exportAnnotatedPdf';
 import { extractPageTextSpans, loadPdfDocument, type TextSpanItem } from './pdfLoader';
 import { sampleCanvasBackgroundColor } from './pdfOperations';
@@ -64,7 +76,8 @@ import { PdfStudioToolsModal } from './PdfStudioToolsModal';
 import { PdfTextEditLayer } from './PdfTextEditLayer';
 import { SignatureModal } from './SignatureModal';
 
-type PdfStudioMode = 'draw' | 'text-edit' | 'select';
+type LegacyStudioModeRemoved = never;
+void (undefined as unknown as LegacyStudioModeRemoved);
 
 interface PdfViewerProps {
   record: PdfRecord;
@@ -103,7 +116,15 @@ export function PdfViewer({
   const [ocrWords, setOcrWords] = useState<OcrWordBox[]>([]);
   const [ocrLoading, setOcrLoading] = useState(false);
 
-  const [studioMode, setStudioMode] = useState<PdfStudioMode>('draw');
+  const [studioMode, setStudioMode] = useState<StudioToolMode>('draw');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('find-replace');
+  const [measureAction, setMeasureAction] = useState<'none' | 'calibrate' | 'distance' | 'diameter' | 'radius' | 'angle' | 'area'>('none');
+  const [calibrationInput, setCalibrationInput] = useState<{ value: number; unit: 'mm' | 'cm' | 'm' | 'in' }>({ value: 50, unit: 'mm' });
+  const [measurePoints, setMeasurePoints] = useState<Array<{ x: number; y: number }>>([]);
+  const imgInputRef = useRef<HTMLInputElement | null>(null);
+  const historyRef = useRef<PdfHistoryEngine>(new PdfHistoryEngine(60));
+  const [, forceHistoryTick] = useState(0);
   const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
   const [toolsModalOpen, setToolsModalOpen] = useState(false);
@@ -253,7 +274,11 @@ export function PdfViewer({
   useEffect(() => {
     let active = true;
     loadPdfPageAnnotation(record.id, annPageNumber).then((ann) => {
-      if (active) setAnnotation(ann);
+      if (active) {
+        setAnnotation(ann);
+        historyRef.current.init(ann, `Sayfa ${annPageNumber} Yüklendi`);
+        forceHistoryTick((t) => t + 1);
+      }
     });
     return () => {
       active = false;
@@ -261,13 +286,17 @@ export function PdfViewer({
   }, [record.id, annPageNumber]);
 
   const persistAnnotation = useCallback(
-    (next: PdfPageAnnotation) => {
+    (next: PdfPageAnnotation, historyLabel?: string) => {
       const withDims: PdfPageAnnotation = {
         ...next,
         coordWidth: pageSize.width,
         coordHeight: pageSize.height,
       };
       setAnnotation(withDims);
+      if (historyLabel) {
+        historyRef.current.push(withDims, historyLabel);
+        forceHistoryTick((t) => t + 1);
+      }
       void savePdfPageAnnotation(withDims).catch(() => undefined);
     },
     [pageSize.width, pageSize.height]
@@ -721,6 +750,57 @@ export function PdfViewer({
         )}
       </div>
 
+      <EditingToolbar
+        mode={studioMode}
+        onSelectMode={(m) => {
+          setStudioMode(m);
+          setMeasurePoints([]);
+        }}
+        onOpenDrawer={(t) => {
+          setDrawerTab(t);
+          setDrawerOpen(true);
+        }}
+        onAddImage={() => imgInputRef.current?.click()}
+        onAddShape={() => setShapeMenuOpen((v) => !v)}
+        canUndo={historyRef.current.canUndo()}
+        canRedo={historyRef.current.canRedo()}
+        onUndo={() => {
+          const prev = historyRef.current.undo();
+          if (prev) {
+            setAnnotation(prev);
+            void savePdfPageAnnotation(prev).catch(() => undefined);
+            forceHistoryTick((t) => t + 1);
+          }
+        }}
+        onRedo={() => {
+          const next = historyRef.current.redo();
+          if (next) {
+            setAnnotation(next);
+            void savePdfPageAnnotation(next).catch(() => undefined);
+            forceHistoryTick((t) => t + 1);
+          }
+        }}
+      />
+      <input
+        ref={imgInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result !== 'string') return;
+            const imgObj = createImageObject(reader.result);
+            persistAnnotation({ ...annotation, images: [...(annotation.images ?? []), imgObj] }, 'Görsel Eklendi');
+            setStudioMode('text-edit');
+          };
+          reader.readAsDataURL(file);
+          e.target.value = '';
+        }}
+      />
+
       {studioMode === 'draw' && (
         <StylusToolbar
           showTemplates={false}
@@ -887,6 +967,70 @@ export function PdfViewer({
               })}
           </div>
 
+          {/* Interactive Measure / Redact click capture */}
+          {(studioMode === 'measure' || studioMode === 'redact') && (
+            <div
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const pt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+
+                if (studioMode === 'redact') {
+                  if (measurePoints.length === 0) {
+                    setMeasurePoints([pt]);
+                    showToast('Redaksiyon kutusunun karşı köşesine tıklayın.');
+                  } else {
+                    const a = measurePoints[0];
+                    const redRect = {
+                      id: createId('red'),
+                      x: Math.min(a.x, pt.x),
+                      y: Math.min(a.y, pt.y),
+                      width: Math.max(12, Math.abs(pt.x - a.x)),
+                      height: Math.max(12, Math.abs(pt.y - a.y)),
+                    };
+                    persistAnnotation({ ...annotation, redactions: [...(annotation.redactions ?? []), redRect] }, 'Redaksiyon Alanı');
+                    setMeasurePoints([]);
+                    showToast('Redaksiyon alanı eklendi — Güvenlik sekmesinden kalıcı uygulayın.');
+                  }
+                  return;
+                }
+
+                if (measureAction === 'none') return;
+                const nextPts = [...measurePoints, pt];
+                try {
+                  if (measureAction === 'calibrate' && nextPts.length === 2) {
+                    const cal = calibrateScale(nextPts[0], nextPts[1], calibrationInput.value, calibrationInput.unit);
+                    persistAnnotation({ ...annotation, calibration: cal }, 'Ölçek Kalibrasyonu');
+                    setMeasurePoints([]);
+                    setMeasureAction('distance');
+                    showToast(`Kalibre edildi: 1 ${cal.unit} = ${cal.pixelsPerUnit.toFixed(2)} px`);
+                  } else if (measureAction === 'distance' && nextPts.length === 2) {
+                    const m = measureDistance(nextPts[0], nextPts[1], annotation.calibration);
+                    persistAnnotation({ ...annotation, measurements: [...(annotation.measurements ?? []), m] }, `Ölçüm: ${m.label}`);
+                    setMeasurePoints([]);
+                  } else if ((measureAction === 'diameter' || measureAction === 'radius') && nextPts.length === 2) {
+                    const m = measureDiameterRadius(nextPts[0], nextPts[1], measureAction, annotation.calibration);
+                    persistAnnotation({ ...annotation, measurements: [...(annotation.measurements ?? []), m] }, `Ölçüm: ${m.label}`);
+                    setMeasurePoints([]);
+                  } else if (measureAction === 'angle' && nextPts.length === 3) {
+                    const m = measureAngleDegrees(nextPts[0], nextPts[1], nextPts[2]);
+                    persistAnnotation({ ...annotation, measurements: [...(annotation.measurements ?? []), m] }, `Açı: ${m.label}`);
+                    setMeasurePoints([]);
+                  } else if (measureAction === 'area' && nextPts.length === 4) {
+                    const m = measurePolygonAreaPerimeter(nextPts, annotation.calibration, 'area');
+                    persistAnnotation({ ...annotation, measurements: [...(annotation.measurements ?? []), m] }, `Alan: ${m.label}`);
+                    setMeasurePoints([]);
+                  } else {
+                    setMeasurePoints(nextPts);
+                  }
+                } catch (err) {
+                  setMeasurePoints([]);
+                  showToast(err instanceof Error ? err.message : 'Ölçüm hatası.');
+                }
+              }}
+              style={{ position: 'absolute', inset: 0, zIndex: 10, cursor: 'crosshair' }}
+            />
+          )}
+
           {/* Text Edits (Native/OCR/Overlay), Shapes, Signatures, Highlights */}
           <PdfTextEditLayer
             textEdits={annotation.textEdits ?? []}
@@ -894,9 +1038,24 @@ export function PdfViewer({
             signatures={annotation.signatures ?? []}
             highlights={annotation.highlights}
             interactive={studioMode === 'text-edit'}
-            onChangeTextEdits={(next) => persistAnnotation({ ...annotation, textEdits: next })}
-            onChangeShapes={(next) => persistAnnotation({ ...annotation, shapes: next })}
-            onChangeSignatures={(next) => persistAnnotation({ ...annotation, signatures: next })}
+            onChangeTextEdits={(next) => persistAnnotation({ ...annotation, textEdits: next }, 'Metin Düzenleme')}
+            onChangeShapes={(next) => persistAnnotation({ ...annotation, shapes: next }, 'Şekil Düzenleme')}
+            onChangeSignatures={(next) => persistAnnotation({ ...annotation, signatures: next }, 'İmza Düzenleme')}
+          />
+
+          {/* Images, Measurements, Technical Symbols & Redactions */}
+          <PdfEngineeringLayer
+            images={annotation.images ?? []}
+            measurements={annotation.measurements ?? []}
+            symbols={annotation.symbols ?? []}
+            redactions={annotation.redactions ?? []}
+            layers={annotation.layers}
+            interactive={studioMode === 'text-edit' || studioMode === 'measure' || studioMode === 'redact'}
+            measurePendingPoints={measurePoints}
+            onChangeImages={(next) => persistAnnotation({ ...annotation, images: next }, 'Görsel Düzenleme')}
+            onChangeSymbols={(next) => persistAnnotation({ ...annotation, symbols: next }, 'Sembol Düzenleme')}
+            onChangeMeasurements={(next) => persistAnnotation({ ...annotation, measurements: next }, 'Ölçüm Silindi')}
+            onChangeRedactions={(next) => persistAnnotation({ ...annotation, redactions: next }, 'Redaksiyon Silindi')}
           />
 
           {/* Transparent Apple Pencil Layer */}
@@ -969,6 +1128,39 @@ export function PdfViewer({
         onClose={() => {
           setTranslationResult(null);
           setTranslateError(null);
+        }}
+      />
+
+      <PdfModificationDrawer
+        open={drawerOpen}
+        tab={drawerTab}
+        onChangeTab={setDrawerTab}
+        onClose={() => setDrawerOpen(false)}
+        record={record}
+        pdfBytes={pdfBytes}
+        pdfDoc={pdfDoc}
+        pdfCanvas={pdfCanvasRef.current}
+        pageNumber={annPageNumber}
+        textSpans={textSpans}
+        ocrWords={ocrWords}
+        annotation={annotation}
+        history={historyRef.current}
+        measureAction={measureAction}
+        onChangeMeasureAction={(a) => {
+          setMeasureAction(a);
+          setMeasurePoints([]);
+          if (a !== 'none') setStudioMode('measure');
+        }}
+        calibrationInput={calibrationInput}
+        onChangeCalibrationInput={setCalibrationInput}
+        onApplyAnnotation={(next, label) => persistAnnotation(next, label)}
+        onJumpHistory={(idx) => {
+          const restored = historyRef.current.jumpTo(idx);
+          if (restored) {
+            setAnnotation(restored);
+            void savePdfPageAnnotation(restored).catch(() => undefined);
+            forceHistoryTick((t) => t + 1);
+          }
         }}
       />
 

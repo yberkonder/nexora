@@ -179,7 +179,13 @@ c:\AI\Gemini\NEXORA\
   - [x] Çoklu PDF / defter analizi, karşılaştırma, ortak nokta, çelişki/eksik tespiti ve zorunlu `[Kaynak: <Belge>, s.<N>]` atıf kuralı (`documentAssistant.ts`)
 - [x] **P3 — Altyapı Hazırlığı**
   - [x] `AudioNoteSession` ve `AudioTranscriptionProvider` arayüzleri (`src/types/audio.ts`, `src/services/audio/index.ts`)
-  - [x] *Not:* Ürün kapsamı kararı gereği Smart Translate yalnızca belge okuma/anlama yardımcısı olarak tutulur.
+  - [x] *Not:* Ürün kapsamı kararı gereği Smart Translate yalnızca belge okuma/anlama yardımcısı olarak tutulur. Book Library ve Study Tracker modülleri kapsam dışındadır.
+- [x] **PDF Studio Genişletmesi (Metin Düzenleme, Form, İmza, Sayfa İşlemleri)**
+  - [x] **3 ayrık metin düzenleme yöntemi:** `native-text-edit` (PDF.js metin katmanı tespiti + arka plan renk örnekleme + Unicode yeniden basım), `ocr-text-edit` (taranmış PDF üzerinde Tesseract.js OCR kutuları), `overlay-text` (yeni bağımsız metin kutusu)
+  - [x] Font ailesi (Sans/Serif/Mono), boyut, renk, hizalama, sil/geri al, sürükle/boyutlandır
+  - [x] **Teknik dürüstlük notu:** Gömülü subset PDF fontlarında içerik akışına doğrudan byte düzeyinde yazı enjekte etmek Türkçe karakter ve kerning bozulmalarına yol açabildiğinden, NEXORA mevcut metin alanını örneklenen arka plan rengiyle maskeleyip 2x DPI Unicode katmanla yeni PDF dosyasına basar ve orijinal PDF’i asla bozmaz.
+  - [x] Sayfa ve doküman işlemleri (`pdfOperations.ts`): Birleştirme, Bölme, Görsel→PDF, Sıkıştırma (`useObjectStreams`), Çoğaltma, Döndürme, Kırpma (`cropBox`), AcroForm alan algılama/doldurma, İmza pad (`SignatureModal`), Şekil/Ok, PNG sayfa indirme
+  - [x] Düzenlenmiş PDF’yi Google Drive’a **yeni dosya** olarak dışa aktarma (`uploadNewPdfFile`)
 
 ---
 

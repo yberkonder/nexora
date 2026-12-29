@@ -353,6 +353,59 @@ export class GoogleDriveProvider implements CloudStorageProvider {
     if (!res.ok) throw mapDriveHttpError(res.status);
     return res.text();
   }
+
+  /**
+   * Uploads an edited PDF as a brand new file on Google Drive (never overwrites source).
+   */
+  public async uploadNewPdfFile(
+    fileName: string,
+    pdfBytes: Uint8Array
+  ): Promise<CloudFileMeta> {
+    const token = await this.ensureToken();
+    const boundary = 'nexora_pdf_upload_boundary';
+    const safeName = fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`;
+    const metadata = JSON.stringify({ name: safeName, mimeType: 'application/pdf' });
+
+    const encoder = new TextEncoder();
+    const part1 = encoder.encode(
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n` +
+        `--${boundary}\r\nContent-Type: application/pdf\r\n\r\n`
+    );
+    const part3 = encoder.encode(`\r\n--${boundary}--`);
+
+    const combined = new Uint8Array(part1.length + pdfBytes.length + part3.length);
+    combined.set(part1, 0);
+    combined.set(pdfBytes, part1.length);
+    combined.set(part3, part1.length + pdfBytes.length);
+
+    const res = await fetch(
+      `${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: combined,
+      }
+    );
+    if (!res.ok) throw mapDriveHttpError(res.status, safeName);
+    const json = (await res.json()) as {
+      id: string;
+      name: string;
+      mimeType: string;
+      size?: string;
+      modifiedTime?: string;
+    };
+    return {
+      id: json.id,
+      name: json.name,
+      mimeType: json.mimeType || 'application/pdf',
+      size: Number(json.size ?? pdfBytes.byteLength),
+      modifiedTime: json.modifiedTime ?? new Date().toISOString(),
+      provider: 'google-drive',
+    };
+  }
 }
 
 export const googleDriveProvider = new GoogleDriveProvider();

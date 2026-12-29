@@ -6,6 +6,7 @@ import {
   FileText,
   RefreshCw,
   Trash2,
+  Wrench,
 } from 'lucide-react';
 import {
   googleDriveProvider,
@@ -20,6 +21,7 @@ import {
 import { useAppStore } from '../../stores/useAppStore';
 import type { PdfRecord } from '../../types/pdf';
 import { createId } from '../../utils/id';
+import { PdfStudioToolsModal } from './PdfStudioToolsModal';
 import { PdfViewer } from './PdfViewer';
 
 function formatBytes(bytes: number): string {
@@ -38,6 +40,7 @@ export function PdfCenterView() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [updatedIds, setUpdatedIds] = useState<Set<string>>(new Set());
+  const [toolsOpen, setToolsOpen] = useState(false);
 
   const googleClientId = useAppStore((s) => s.googleClientId);
   const googlePickerApiKey = useAppStore((s) => s.googlePickerApiKey);
@@ -273,6 +276,14 @@ export function PdfCenterView() {
               <button
                 type="button"
                 className="nx-btn nx-btn-secondary"
+                onClick={() => setToolsOpen(true)}
+              >
+                <Wrench size={15} />
+                <span>PDF Araçları</span>
+              </button>
+              <button
+                type="button"
+                className="nx-btn nx-btn-secondary"
                 onClick={() => void handleCheckUpdates()}
               >
                 <RefreshCw size={15} />
@@ -380,6 +391,13 @@ export function PdfCenterView() {
           )}
         </div>
       </div>
+
+      <PdfStudioToolsModal
+        open={toolsOpen}
+        onClose={() => setToolsOpen(false)}
+        localPdfs={pdfs.filter((p) => p.source === 'local' && p.localBlob)}
+        onCreatedPdf={() => void refresh()}
+      />
     </div>
   );
 }

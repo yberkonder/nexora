@@ -5,30 +5,49 @@ import {
   ChevronLeft,
   ChevronRight,
   CloudUpload,
+  Copy,
   Download,
+  FilePenLine,
+  ImageDown,
   Languages,
+  PenTool,
   Plus,
   RotateCw,
   ScanText,
   Search,
   Send,
+  Shapes,
+  Signature,
   Sparkles,
   StickyNote,
   Trash2,
+  Type,
+  Wrench,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { googleDriveProvider } from '../../services/cloud-storage';
 import { tesseractOcrProvider } from '../../services/ocr/tesseractOcr';
 import type { OcrWordBox } from '../../services/ocr/index';
 import {
+  listPdfs,
   loadPdfPageAnnotation,
   savePdfPageAnnotation,
 } from '../../services/storage/pdfRepository';
 import { translateText } from '../../services/translation/translationService';
 import { useAppStore } from '../../stores/useAppStore';
+import { useStylusStore } from '../../stores/useStylusStore';
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import type { TranslationResult } from '../../types/dictionary';
-import type { PdfNote, PdfPageAnnotation, PdfRecord } from '../../types/pdf';
+import type { ShapeKind } from '../../types/notebook';
+import type {
+  PdfNote,
+  PdfPageAnnotation,
+  PdfRecord,
+  PdfShape,
+  PdfSignaturePlacement,
+  PdfTextEdit,
+} from '../../types/pdf';
 import type { TransferPayload } from '../../types/workspace';
 import { createId } from '../../utils/id';
 import { AiStudyDrawer } from '../ai-assistant/AiStudyDrawer';
@@ -38,8 +57,14 @@ import { StylusToolbar } from '../stylus/components/StylusToolbar';
 import { StylusCanvas, type StylusCanvasHandle } from '../stylus/engine/StylusCanvas';
 import type { Stroke } from '../stylus/engine/types';
 import { NEXORA_TRANSFER_MIME, serializeTransferPayload } from '../workspace/transfer';
-import { exportAnnotatedPdf } from './exportAnnotatedPdf';
+import { buildEditedPdfBytes, exportAnnotatedPdf } from './exportAnnotatedPdf';
 import { extractPageTextSpans, loadPdfDocument, type TextSpanItem } from './pdfLoader';
+import { sampleCanvasBackgroundColor } from './pdfOperations';
+import { PdfStudioToolsModal } from './PdfStudioToolsModal';
+import { PdfTextEditLayer } from './PdfTextEditLayer';
+import { SignatureModal } from './SignatureModal';
+
+type PdfStudioMode = 'draw' | 'text-edit' | 'select';
 
 interface PdfViewerProps {
   record: PdfRecord;
@@ -78,6 +103,12 @@ export function PdfViewer({
   const [ocrWords, setOcrWords] = useState<OcrWordBox[]>([]);
   const [ocrLoading, setOcrLoading] = useState(false);
 
+  const [studioMode, setStudioMode] = useState<PdfStudioMode>('draw');
+  const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
+  const [signatureModalOpen, setSignatureModalOpen] = useState(false);
+  const [toolsModalOpen, setToolsModalOpen] = useState(false);
+  const [localPdfs, setLocalPdfs] = useState<PdfRecord[]>([]);
+
   const [annotation, setAnnotation] = useState<PdfPageAnnotation>({
     id: `${record.id}::p1`,
     pdfId: record.id,
@@ -85,16 +116,18 @@ export function PdfViewer({
     strokes: [],
     highlights: [],
     notes: [],
+    textEdits: [],
+    shapes: [],
+    signatures: [],
     updatedAt: Date.now(),
   });
   const [selectedStrokesCount, setSelectedStrokesCount] = useState(0);
-  const [smartTranslateActive, setSmartTranslateActive] = useState(false);
   const [selectedText, setSelectedText] = useState('');
   const [translateLoading, setTranslateLoading] = useState(false);
   const [translateError, setTranslateError] = useState<string | null>(null);
   const [translationResult, setTranslationResult] = useState<TranslationResult | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
-  const [transferToast, setTransferToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchHits, setSearchHits] = useState<number[]>([]);
@@ -105,6 +138,9 @@ export function PdfViewer({
   const translateProxyUrl = useAppStore((s) => s.translateProxyUrl);
   const aiProxyUrl = useAppStore((s) => s.aiProxyUrl);
   const aiModel = useAppStore((s) => s.aiModel);
+  const googleClientId = useAppStore((s) => s.googleClientId);
+  const googlePickerApiKey = useAppStore((s) => s.googlePickerApiKey);
+  const activeColor = useStylusStore((s) => s.color);
   const setPendingTransfer = useWorkspaceStore((s) => s.setPendingTransfer);
 
   const virtualPages =
@@ -116,7 +152,11 @@ export function PdfViewer({
   const activeRotation = record.rotations?.[pageIdx] ?? 0;
   const annPageNumber = pageIdx + 1;
 
-  // Sync external initialPage updates (e.g., jumping from a source link or search result)
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(null), 2600);
+  };
+
   useEffect(() => {
     if (initialPage && initialPage >= 1 && initialPage <= virtualPages.length) {
       setPageIdx(initialPage - 1);
@@ -220,10 +260,18 @@ export function PdfViewer({
     };
   }, [record.id, annPageNumber]);
 
-  const persistAnnotation = useCallback((next: PdfPageAnnotation) => {
-    setAnnotation(next);
-    void savePdfPageAnnotation(next).catch(() => undefined);
-  }, []);
+  const persistAnnotation = useCallback(
+    (next: PdfPageAnnotation) => {
+      const withDims: PdfPageAnnotation = {
+        ...next,
+        coordWidth: pageSize.width,
+        coordHeight: pageSize.height,
+      };
+      setAnnotation(withDims);
+      void savePdfPageAnnotation(withDims).catch(() => undefined);
+    },
+    [pageSize.width, pageSize.height]
+  );
 
   const handleStrokesChange = useCallback(
     (strokes: Stroke[]) => {
@@ -231,6 +279,121 @@ export function PdfViewer({
     },
     [annotation, persistAnnotation]
   );
+
+  const handleCreateTextEditFromNative = (span: TextSpanItem) => {
+    const canvas = pdfCanvasRef.current;
+    const bgColor = canvas
+      ? sampleCanvasBackgroundColor(canvas, span.x, span.y, span.width, span.height)
+      : '#FFFFFF';
+    const edit: PdfTextEdit = {
+      id: createId('tedit'),
+      mode: 'native-text-edit',
+      origX: span.x,
+      origY: span.y,
+      origWidth: span.width,
+      origHeight: span.height,
+      x: span.x,
+      y: span.y,
+      width: Math.max(90, span.width + 18),
+      height: Math.max(24, span.height + 8),
+      originalText: span.str,
+      newText: span.str,
+      fontFamily: 'sans',
+      fontSize: Math.max(10, Math.round(span.fontSize)),
+      color: '#0F1B2D',
+      align: 'left',
+      bgColor,
+      updatedAt: Date.now(),
+    };
+    persistAnnotation({ ...annotation, textEdits: [...(annotation.textEdits ?? []), edit] });
+  };
+
+  const handleCreateTextEditFromOcr = (w: OcrWordBox) => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const x = w.x / dpr;
+    const y = w.y / dpr;
+    const width = w.width / dpr;
+    const height = w.height / dpr;
+    const canvas = pdfCanvasRef.current;
+    const bgColor = canvas
+      ? sampleCanvasBackgroundColor(canvas, x, y, width, height)
+      : '#FFFFFF';
+    const edit: PdfTextEdit = {
+      id: createId('tedit'),
+      mode: 'ocr-text-edit',
+      origX: x,
+      origY: y,
+      origWidth: width,
+      origHeight: height,
+      x,
+      y,
+      width: Math.max(84, width + 16),
+      height: Math.max(24, height + 8),
+      originalText: w.text,
+      newText: w.text,
+      fontFamily: 'sans',
+      fontSize: Math.max(10, Math.round(height * 0.85)),
+      color: '#0F1B2D',
+      align: 'left',
+      bgColor,
+      updatedAt: Date.now(),
+    };
+    persistAnnotation({ ...annotation, textEdits: [...(annotation.textEdits ?? []), edit] });
+  };
+
+  const handleAddOverlayText = () => {
+    const edit: PdfTextEdit = {
+      id: createId('tedit'),
+      mode: 'overlay-text',
+      origX: 60,
+      origY: 80,
+      origWidth: 0,
+      origHeight: 0,
+      x: 60,
+      y: 80 + ((annotation.textEdits?.length ?? 0) % 5) * 32,
+      width: 240,
+      height: 52,
+      originalText: '',
+      newText: 'Yeni metin',
+      fontFamily: 'sans',
+      fontSize: 16,
+      color: activeColor,
+      align: 'left',
+      bgColor: 'transparent',
+      updatedAt: Date.now(),
+    };
+    persistAnnotation({ ...annotation, textEdits: [...(annotation.textEdits ?? []), edit] });
+    setStudioMode('text-edit');
+  };
+
+  const handleAddShape = (shapeKind: ShapeKind) => {
+    const shape: PdfShape = {
+      id: createId('shp'),
+      shapeKind,
+      x: 110,
+      y: 120 + ((annotation.shapes?.length ?? 0) % 5) * 28,
+      width: shapeKind === 'line' || shapeKind === 'arrow' ? 160 : 130,
+      height: shapeKind === 'arrow' ? 36 : 90,
+      color: activeColor,
+      strokeWidth: 3,
+    };
+    persistAnnotation({ ...annotation, shapes: [...(annotation.shapes ?? []), shape] });
+    setStudioMode('text-edit');
+    setShapeMenuOpen(false);
+  };
+
+  const handleAddSignature = (dataUrl: string) => {
+    const sig: PdfSignaturePlacement = {
+      id: createId('sig'),
+      x: 120,
+      y: Math.max(120, pageSize.height - 200),
+      width: 200,
+      height: 78,
+      dataUrl,
+    };
+    persistAnnotation({ ...annotation, signatures: [...(annotation.signatures ?? []), sig] });
+    setStudioMode('text-edit');
+  };
 
   const buildSourceRef = () => ({
     sourceType: 'pdf' as const,
@@ -244,53 +407,52 @@ export function PdfViewer({
   const emitTransfer = (payload: TransferPayload, message: string) => {
     setPendingTransfer(payload);
     onTransferContent?.(payload);
-    setTransferToast(message);
-    window.setTimeout(() => setTransferToast(null), 2400);
+    showToast(message);
   };
 
   const handleSnapshotPageToTransfer = () => {
     const canvas = pdfCanvasRef.current;
     if (!canvas) return;
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
     emitTransfer(
-      {
-        kind: 'image',
-        dataUrl,
-        sourceRef: buildSourceRef(),
-      },
-      'Sayfa görseli aktarıma hazırlandı — Defterde "Yapıştır" deyin.'
+      { kind: 'image', dataUrl: canvas.toDataURL('image/jpeg', 0.8), sourceRef: buildSourceRef() },
+      'Sayfa görseli aktarıma hazır — Defterde "Yapıştır" deyin.'
     );
+  };
+
+  const handleDownloadPagePng = () => {
+    const canvas = pdfCanvasRef.current;
+    if (!canvas) return;
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = `${record.title.replace(/\.pdf$/i, '')}-s${annPageNumber}.png`;
+    a.click();
   };
 
   const handleSendTextToTransfer = () => {
     if (!selectedText.trim()) return;
     emitTransfer(
-      {
-        kind: 'text',
-        text: selectedText.trim(),
-        sourceRef: buildSourceRef(),
-      },
-      'Seçili metin aktarıma hazırlandı — Defterde "Yapıştır" deyin.'
+      { kind: 'text', text: selectedText.trim(), sourceRef: buildSourceRef() },
+      'Metin aktarıma hazır — Defterde "Yapıştır" deyin.'
     );
   };
 
-  const runTranslate = async (wordOrPhrase: string, context?: string) => {
+  const runTranslate = async (wordOrPhrase: string) => {
     const clean = wordOrPhrase.trim();
     if (!clean) return;
     setTranslateError(null);
     setTranslationResult(null);
     setTranslateLoading(true);
     try {
-      const res = await translateText({
-        text: clean,
-        context,
-        sourceLang: 'de',
-        targetLang: 'tr',
-        translateProxyUrl,
-        aiProxyUrl,
-        aiModel,
-      });
-      setTranslationResult(res);
+      setTranslationResult(
+        await translateText({
+          text: clean,
+          sourceLang: 'de',
+          targetLang: 'tr',
+          translateProxyUrl,
+          aiProxyUrl,
+          aiModel,
+        })
+      );
     } catch (err) {
       setTranslateError(err instanceof Error ? err.message : 'Çeviri hatası.');
     } finally {
@@ -305,6 +467,7 @@ export function PdfViewer({
       const words = await tesseractOcrProvider.recognizePage(pdfCanvasRef.current, 'deu+eng');
       ocrCacheRef.current.set(activeOrigPage, words);
       setOcrWords(words);
+      showToast(`OCR tamamlandı (${words.length} kelime tespit edildi).`);
     } catch (err) {
       setViewerError(err instanceof Error ? err.message : 'OCR başarısız oldu.');
     } finally {
@@ -326,16 +489,19 @@ export function PdfViewer({
     persistAnnotation({ ...annotation, notes: [...annotation.notes, note] });
   };
 
-  const handleDeleteNote = (id: string) => {
-    persistAnnotation({ ...annotation, notes: annotation.notes.filter((n) => n.id !== id) });
-  };
-
   const handleRotate = () => {
-    const nextRot = (activeRotation + 90) % 360;
     onUpdateRecord({
       ...record,
-      rotations: { ...(record.rotations ?? {}), [pageIdx]: nextRot },
+      rotations: { ...(record.rotations ?? {}), [pageIdx]: (activeRotation + 90) % 360 },
     });
+  };
+
+  const handleDuplicatePage = () => {
+    const next = [...virtualPages];
+    next.splice(pageIdx + 1, 0, activeOrigPage);
+    onUpdateRecord({ ...record, virtualPages: next });
+    setPageIdx(pageIdx + 1);
+    showToast('Sayfa kopyalandı (orijinal PDF korunur).');
   };
 
   const handleInsertBlankPage = () => {
@@ -372,21 +538,45 @@ export function PdfViewer({
     if (hits.length > 0) setPageIdx(hits[0]);
   };
 
-  const handleTextSelectionCapture = () => {
-    const sel = window.getSelection()?.toString().trim() ?? '';
-    setSelectedText(sel);
-  };
-
   const handleExport = async () => {
     setExporting(true);
     try {
       await exportAnnotatedPdf(record, pdfBytes);
+      showToast('Düzenlenmiş PDF yeni dosya olarak indirildi.');
     } catch (err) {
       setViewerError(err instanceof Error ? err.message : 'PDF dışa aktarılamadı.');
     } finally {
       setExporting(false);
     }
   };
+
+  const handleExportToDrive = async () => {
+    setExporting(true);
+    try {
+      googleDriveProvider.configure(googleClientId, googlePickerApiKey);
+      const editedBytes = await buildEditedPdfBytes(record, pdfBytes);
+      const baseName = record.title.replace(/\.pdf$/i, '');
+      const uploaded = await googleDriveProvider.uploadNewPdfFile(`${baseName}-edited.pdf`, editedBytes);
+      showToast(`Google Drive'a yeni dosya olarak kaydedildi: ${uploaded.name}`);
+    } catch (err) {
+      setViewerError(err instanceof Error ? err.message : 'Drive dışa aktarma başarısız.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const openTools = async () => {
+    const all = await listPdfs();
+    setLocalPdfs(all.filter((p) => p.source === 'local' && p.localBlob));
+    setToolsModalOpen(true);
+  };
+
+  const hasNativeText = textSpans.length > 0;
+  const activeTextMethodLabel = hasNativeText
+    ? 'PDF Metin Katmanı Aktif'
+    : ocrWords.length > 0
+      ? `OCR Metni Aktif (${ocrWords.length} kelime)`
+      : 'Tarama PDF — OCR Çalıştırın veya Yeni Metin Ekleyin';
 
   return (
     <div className="nx-notebook">
@@ -408,16 +598,33 @@ export function PdfViewer({
               ← Liste
             </button>
           )}
-          <span style={{ fontWeight: 600, fontSize: 12.5, maxWidth: compact ? 130 : 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span style={{ fontWeight: 600, fontSize: 12.5, maxWidth: compact ? 110 : 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {record.title}
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'wrap' }}>
+        {/* Mode Switcher: Draw / Text Edit / Select & Translate */}
+        <div className="nx-segmented">
+          <button type="button" className={studioMode === 'draw' ? 'is-active' : ''} onClick={() => setStudioMode('draw')}>
+            <PenTool size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+            Çizim
+          </button>
+          <button type="button" className={studioMode === 'text-edit' ? 'is-active' : ''} onClick={() => setStudioMode('text-edit')}>
+            <FilePenLine size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+            Metin Düzenle
+          </button>
+          <button type="button" className={studioMode === 'select' ? 'is-active' : ''} onClick={() => setStudioMode('select')}>
+            <Languages size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+            Seç/Çevir
+          </button>
+        </div>
+
+        {/* Page & Studio Actions */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'wrap', position: 'relative' }}>
           <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => setPageIdx((i) => Math.max(0, i - 1))} disabled={pageIdx === 0}>
             <ChevronLeft size={15} />
           </button>
-          <span style={{ fontSize: 12, fontWeight: 600, minWidth: 44, textAlign: 'center' }}>
+          <span style={{ fontSize: 12, fontWeight: 600, minWidth: 40, textAlign: 'center' }}>
             {pageIdx + 1}/{virtualPages.length}
           </span>
           <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => setPageIdx((i) => Math.min(virtualPages.length - 1, i + 1))} disabled={pageIdx >= virtualPages.length - 1}>
@@ -426,49 +633,71 @@ export function PdfViewer({
           <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => setScale((s) => Math.max(0.55, Number((s - 0.15).toFixed(2))))}>
             <ZoomOut size={14} />
           </button>
-          <span style={{ fontSize: 11.5, minWidth: 36, textAlign: 'center' }}>{Math.round(scale * 100)}%</span>
+          <span style={{ fontSize: 11.5, minWidth: 34, textAlign: 'center' }}>{Math.round(scale * 100)}%</span>
           <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => setScale((s) => Math.min(2.5, Number((s + 0.15).toFixed(2))))}>
             <ZoomIn size={14} />
+          </button>
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleAddOverlayText} title="Yeni metin kutusu ekle">
+            <Type size={14} />
+          </button>
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => setShapeMenuOpen((v) => !v)} title="Şekil ekle">
+            <Shapes size={14} />
+          </button>
+          {shapeMenuOpen && (
+            <div className="nx-card" style={{ position: 'absolute', top: 34, right: 80, padding: 6, display: 'flex', gap: 4, zIndex: 50, boxShadow: 'var(--nx-shadow-md)' }}>
+              <button type="button" className="nx-tool-btn" onClick={() => handleAddShape('rect')}>Kare</button>
+              <button type="button" className="nx-tool-btn" onClick={() => handleAddShape('ellipse')}>Daire</button>
+              <button type="button" className="nx-tool-btn" onClick={() => handleAddShape('line')}>Çizgi</button>
+              <button type="button" className="nx-tool-btn" onClick={() => handleAddShape('arrow')}>Ok</button>
+            </div>
+          )}
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => setSignatureModalOpen(true)} title="İmza ekle">
+            <Signature size={14} />
+          </button>
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleAddNote} title="Yapışkan not ekle">
+            <StickyNote size={14} />
           </button>
           <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleRotate} title="Döndür">
             <RotateCw size={14} />
           </button>
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleDuplicatePage} title="Sayfayı çoğalt">
+            <Copy size={14} />
+          </button>
           <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleInsertBlankPage} title="Boş sayfa ekle">
             <Plus size={14} />
           </button>
-          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleDeleteVirtualPage} disabled={virtualPages.length <= 1} title="Sayfayı gizle">
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleDeleteVirtualPage} disabled={virtualPages.length <= 1} title="Sayfayı kaldır">
             <Trash2 size={14} />
           </button>
-          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleAddNote} title="Not ekle">
-            <StickyNote size={14} />
-          </button>
-          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleSnapshotPageToTransfer} title="Sayfayı görsel olarak deftere aktar">
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleSnapshotPageToTransfer} title="Sayfayı deftere görsel olarak aktar">
             <Camera size={14} />
           </button>
-          <button
-            type="button"
-            className={`nx-btn ${smartTranslateActive ? 'nx-btn-primary' : 'nx-btn-secondary'}`}
-            style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
-            onClick={() => setSmartTranslateActive((v) => !v)}
-          >
-            <Languages size={13} />
-            <span>Seç/Çevir</span>
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleDownloadPagePng} title="Sayfayı PNG olarak indir">
+            <ImageDown size={14} />
           </button>
           <button type="button" className="nx-btn nx-btn-secondary" style={{ height: 28, fontSize: 11.5, padding: '0 8px' }} onClick={() => void handleRunOcr()} disabled={ocrLoading}>
             <ScanText size={13} />
             <span>{ocrLoading ? 'OCR...' : 'OCR'}</span>
           </button>
-          <button type="button" className="nx-btn nx-btn-secondary" style={{ height: 28, fontSize: 11.5, padding: '0 8px' }} onClick={() => setAiOpen(true)}>
-            <Sparkles size={13} />
-            <span>AI</span>
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => void openTools()} title="PDF Studio Araçları (Birleştir/Böl/Sıkıştır/Form/Kırp)">
+            <Wrench size={14} />
           </button>
-          {onBackupAnnotationsToDrive && (
-            <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={onBackupAnnotationsToDrive} title="Drive'a yedekle">
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => setAiOpen(true)} title="AI Belge Asistanı">
+            <Sparkles size={14} />
+          </button>
+          {googleClientId && googlePickerApiKey && (
+            <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => void handleExportToDrive()} disabled={exporting} title="Düzenlenmiş PDF'yi Google Drive'a yeni dosya olarak kaydet">
               <CloudUpload size={14} />
             </button>
           )}
-          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => void handleExport()} disabled={exporting} title="Dışa aktar">
-            <Download size={14} />
+          {onBackupAnnotationsToDrive && (
+            <button type="button" className="nx-btn nx-btn-secondary" style={{ height: 28, fontSize: 11, padding: '0 7px' }} onClick={onBackupAnnotationsToDrive}>
+              Not Yedekle
+            </button>
+          )}
+          <button type="button" className="nx-btn nx-btn-primary" style={{ height: 28, fontSize: 11.5, padding: '0 9px' }} onClick={() => void handleExport()} disabled={exporting}>
+            <Download size={13} />
+            <span>Dışa Aktar</span>
           </button>
         </div>
 
@@ -480,15 +709,7 @@ export function PdfViewer({
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && void handleSearch()}
               placeholder="PDF içinde ara..."
-              style={{
-                height: 28,
-                width: 135,
-                padding: '0 8px',
-                borderRadius: 7,
-                border: '1px solid var(--nx-border-strong)',
-                background: 'var(--nx-bg-surface)',
-                fontSize: 12,
-              }}
+              style={{ height: 28, width: 130, padding: '0 8px', borderRadius: 7, border: '1px solid var(--nx-border-strong)', background: 'var(--nx-bg-surface)', fontSize: 12 }}
             />
             <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => void handleSearch()} disabled={searching}>
               <Search size={13} />
@@ -500,18 +721,40 @@ export function PdfViewer({
         )}
       </div>
 
-      <StylusToolbar
-        showTemplates={false}
-        onUndo={() => stylusRef.current?.undo()}
-        onRedo={() => stylusRef.current?.redo()}
-        onClearPage={() => stylusRef.current?.clearPage()}
-        selectedCount={selectedStrokesCount}
-        onDeleteSelected={() => stylusRef.current?.deleteSelected()}
-      />
+      {studioMode === 'draw' && (
+        <StylusToolbar
+          showTemplates={false}
+          onUndo={() => stylusRef.current?.undo()}
+          onRedo={() => stylusRef.current?.redo()}
+          onClearPage={() => stylusRef.current?.clearPage()}
+          selectedCount={selectedStrokesCount}
+          onDeleteSelected={() => stylusRef.current?.deleteSelected()}
+        />
+      )}
 
-      {transferToast && (
+      {studioMode === 'text-edit' && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+            padding: '6px 12px',
+            background: 'var(--nx-accent-soft)',
+            color: 'var(--nx-accent-text)',
+            fontSize: 12,
+            borderBottom: '1px solid var(--nx-border)',
+            flexWrap: 'wrap',
+          }}
+        >
+          <strong>{activeTextMethodLabel}</strong>
+          <span>• Düzenlemek için herhangi bir metne tıklayın; orijinal PDF korunur.</span>
+        </div>
+      )}
+
+      {toast && (
         <div className="nx-cap-note" style={{ margin: '0 12px 6px' }}>
-          {transferToast}
+          {toast}
         </div>
       )}
 
@@ -526,11 +769,7 @@ export function PdfViewer({
           className="nx-card"
           draggable
           onDragStart={(e) => {
-            const payload: TransferPayload = {
-              kind: 'text',
-              text: selectedText,
-              sourceRef: buildSourceRef(),
-            };
+            const payload: TransferPayload = { kind: 'text', text: selectedText, sourceRef: buildSourceRef() };
             e.dataTransfer.setData(NEXORA_TRANSFER_MIME, serializeTransferPayload(payload));
             e.dataTransfer.setData('text/plain', selectedText);
           }}
@@ -548,12 +787,12 @@ export function PdfViewer({
             cursor: 'grab',
           }}
         >
-          <span style={{ fontSize: 12, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span style={{ fontSize: 12, maxWidth: 165, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             “{selectedText}”
           </span>
           <button type="button" className="nx-btn nx-btn-primary" style={{ height: 28, fontSize: 11.5 }} onClick={handleSendTextToTransfer}>
             <Send size={12} />
-            <span>Aktar</span>
+            <span>Notlara Ekle</span>
           </button>
           <button type="button" className="nx-btn nx-btn-secondary" style={{ height: 28, fontSize: 11.5 }} onClick={() => void runTranslate(selectedText)}>
             Çevir
@@ -564,27 +803,34 @@ export function PdfViewer({
         </div>
       )}
 
-      <div className="nx-stage" onMouseUp={handleTextSelectionCapture} onTouchEnd={handleTextSelectionCapture}>
+      <div
+        className="nx-stage"
+        onMouseUp={() => setSelectedText(window.getSelection()?.toString().trim() ?? '')}
+        onTouchEnd={() => setSelectedText(window.getSelection()?.toString().trim() ?? '')}
+      >
         <div className="nx-page-frame" style={{ width: pageSize.width, height: pageSize.height, position: 'relative' }}>
           <canvas ref={pdfCanvasRef} style={{ display: 'block', width: pageSize.width, height: pageSize.height }} />
 
+          {/* Interactive PDF Text Layer & OCR Hitboxes */}
           <div
             style={{
               position: 'absolute',
               inset: 0,
-              pointerEvents: smartTranslateActive ? 'auto' : 'none',
-              zIndex: smartTranslateActive ? 6 : 2,
-              userSelect: 'text',
-              WebkitUserSelect: 'text',
+              pointerEvents: studioMode === 'draw' ? 'none' : 'auto',
+              zIndex: studioMode === 'draw' ? 2 : 4,
+              userSelect: studioMode === 'select' ? 'text' : 'none',
             }}
           >
             {textSpans.map((span, idx) => (
               <span
                 key={`${idx}-${span.x.toFixed(0)}`}
                 onClick={(e) => {
-                  if (!smartTranslateActive) return;
                   e.stopPropagation();
-                  setSelectedText(span.str);
+                  if (studioMode === 'text-edit') {
+                    handleCreateTextEditFromNative(span);
+                  } else if (studioMode === 'select') {
+                    setSelectedText(span.str);
+                  }
                 }}
                 style={{
                   position: 'absolute',
@@ -593,9 +839,15 @@ export function PdfViewer({
                   fontSize: span.fontSize,
                   lineHeight: 1,
                   color: 'transparent',
-                  cursor: smartTranslateActive ? 'pointer' : 'text',
+                  cursor: studioMode === 'text-edit' ? 'text' : 'pointer',
                   whiteSpace: 'pre',
-                  background: smartTranslateActive ? 'rgba(37, 99, 235, 0.08)' : 'transparent',
+                  background:
+                    studioMode === 'text-edit'
+                      ? 'rgba(37, 99, 235, 0.08)'
+                      : studioMode === 'select'
+                        ? 'rgba(14, 165, 233, 0.06)'
+                        : 'transparent',
+                  border: studioMode === 'text-edit' ? '1px dashed rgba(37, 99, 235, 0.25)' : 'none',
                   borderRadius: 2,
                 }}
               >
@@ -603,25 +855,51 @@ export function PdfViewer({
               </span>
             ))}
 
-            {textSpans.length === 0 &&
-              ocrWords.map((w, idx) => (
-                <button
-                  key={`ocr-${idx}`}
-                  type="button"
-                  onClick={() => setSelectedText(w.text)}
-                  style={{
-                    position: 'absolute',
-                    left: w.x / Math.min(window.devicePixelRatio || 1, 2),
-                    top: w.y / Math.min(window.devicePixelRatio || 1, 2),
-                    width: w.width / Math.min(window.devicePixelRatio || 1, 2),
-                    height: w.height / Math.min(window.devicePixelRatio || 1, 2),
-                    background: smartTranslateActive ? 'rgba(14, 165, 233, 0.14)' : 'transparent',
-                    borderRadius: 2,
-                  }}
-                />
-              ))}
+            {!hasNativeText &&
+              ocrWords.map((w, idx) => {
+                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                return (
+                  <button
+                    key={`ocr-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      if (studioMode === 'text-edit') handleCreateTextEditFromOcr(w);
+                      else if (studioMode === 'select') setSelectedText(w.text);
+                    }}
+                    style={{
+                      position: 'absolute',
+                      left: w.x / dpr,
+                      top: w.y / dpr,
+                      width: w.width / dpr,
+                      height: w.height / dpr,
+                      background:
+                        studioMode === 'text-edit'
+                          ? 'rgba(217, 119, 6, 0.14)'
+                          : studioMode === 'select'
+                            ? 'rgba(14, 165, 233, 0.12)'
+                            : 'transparent',
+                      border: studioMode === 'text-edit' ? '1px dashed rgba(217, 119, 6, 0.4)' : 'none',
+                      borderRadius: 2,
+                    }}
+                    title={`OCR: ${w.text}`}
+                  />
+                );
+              })}
           </div>
 
+          {/* Text Edits (Native/OCR/Overlay), Shapes, Signatures, Highlights */}
+          <PdfTextEditLayer
+            textEdits={annotation.textEdits ?? []}
+            shapes={annotation.shapes ?? []}
+            signatures={annotation.signatures ?? []}
+            highlights={annotation.highlights}
+            interactive={studioMode === 'text-edit'}
+            onChangeTextEdits={(next) => persistAnnotation({ ...annotation, textEdits: next })}
+            onChangeShapes={(next) => persistAnnotation({ ...annotation, shapes: next })}
+            onChangeSignatures={(next) => persistAnnotation({ ...annotation, signatures: next })}
+          />
+
+          {/* Transparent Apple Pencil Layer */}
           <StylusCanvas
             ref={stylusRef}
             pageId={`${record.id}-p${annPageNumber}`}
@@ -629,12 +907,13 @@ export function PdfViewer({
             height={pageSize.height}
             template="blank"
             transparentPaper
-            disabled={smartTranslateActive}
+            disabled={studioMode !== 'draw'}
             initialStrokes={annotation.strokes}
             onStrokesChange={handleStrokesChange}
             onSelectionChange={setSelectedStrokesCount}
           />
 
+          {/* Sticky PDF Notes */}
           {annotation.notes.map((note) => (
             <div
               key={note.id}
@@ -657,13 +936,31 @@ export function PdfViewer({
               }}
             >
               <span>{note.text}</span>
-              <button type="button" onClick={() => handleDeleteNote(note.id)} style={{ color: '#B45309' }}>
+              <button type="button" onClick={() => persistAnnotation({ ...annotation, notes: annotation.notes.filter((n) => n.id !== note.id) })} style={{ color: '#B45309' }}>
                 <Trash2 size={13} />
               </button>
             </div>
           ))}
         </div>
       </div>
+
+      <SignatureModal
+        open={signatureModalOpen}
+        onClose={() => setSignatureModalOpen(false)}
+        onApply={handleAddSignature}
+      />
+
+      <PdfStudioToolsModal
+        open={toolsModalOpen}
+        onClose={() => setToolsModalOpen(false)}
+        localPdfs={localPdfs}
+        activeRecord={record}
+        activeBytes={pdfBytes}
+        activeCrop={annotation.crop}
+        onSaveCrop={(crop) => persistAnnotation({ ...annotation, crop })}
+        onSaveFormValues={(formValues) => onUpdateRecord({ ...record, formValues })}
+        onCreatedPdf={() => showToast('Yeni PDF kütüphaneye kaydedildi.')}
+      />
 
       <TranslateCard
         result={translationResult}

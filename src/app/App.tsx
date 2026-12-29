@@ -18,6 +18,15 @@ const LibraryView = lazy(() =>
 const PdfCenterView = lazy(() =>
   import('../features/pdf-center/PdfCenterView').then((m) => ({ default: m.PdfCenterView }))
 );
+const BatchProcessingView = lazy(() =>
+  import('../features/batch/BatchProcessingView').then((m) => ({ default: m.BatchProcessingView }))
+);
+const AdvancedSearchView = lazy(() =>
+  import('../features/search/AdvancedSearchView').then((m) => ({ default: m.AdvancedSearchView }))
+);
+const ExportCenterView = lazy(() =>
+  import('../features/export-center/ExportCenterView').then((m) => ({ default: m.ExportCenterView }))
+);
 const DictionaryView = lazy(() =>
   import('../features/dictionary/DictionaryView').then((m) => ({ default: m.DictionaryView }))
 );
@@ -138,6 +147,24 @@ export function App() {
         return (
           <Suspense fallback={<SectionLoading />}>
             <PdfCenterView />
+          </Suspense>
+        );
+      case 'batch':
+        return (
+          <Suspense fallback={<SectionLoading />}>
+            <BatchProcessingView />
+          </Suspense>
+        );
+      case 'search':
+        return (
+          <Suspense fallback={<SectionLoading />}>
+            <AdvancedSearchView />
+          </Suspense>
+        );
+      case 'export-center':
+        return (
+          <Suspense fallback={<SectionLoading />}>
+            <ExportCenterView />
           </Suspense>
         );
       case 'knowledge':

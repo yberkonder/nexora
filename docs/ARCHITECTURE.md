@@ -186,6 +186,10 @@ c:\AI\Gemini\NEXORA\
   - [x] **Teknik dürüstlük notu:** Gömülü subset PDF fontlarında içerik akışına doğrudan byte düzeyinde yazı enjekte etmek Türkçe karakter ve kerning bozulmalarına yol açabildiğinden, NEXORA mevcut metin alanını örneklenen arka plan rengiyle maskeleyip 2x DPI Unicode katmanla yeni PDF dosyasına basar ve orijinal PDF’i asla bozmaz.
   - [x] Sayfa ve doküman işlemleri (`pdfOperations.ts`): Birleştirme, Bölme, Görsel→PDF, Sıkıştırma (`useObjectStreams`), Çoğaltma, Döndürme, Kırpma (`cropBox`), AcroForm alan algılama/doldurma, İmza pad (`SignatureModal`), Şekil/Ok, PNG sayfa indirme
   - [x] Düzenlenmiş PDF’yi Google Drive’a **yeni dosya** olarak dışa aktarma (`uploadNewPdfFile`)
+- [x] **Batch Processing, Advanced Search & Export Center (IndexedDB v4, `jszip`)**
+  - [x] **Batch Processing (`src/features/batch/`):** Çoklu PDF/görsel kuyruğu, Drag & Drop + Kütüphane + Google Drive, Merge/Split/Rotate/Delete/Reverse/Compress/PDF↔Görsel/Filigran/Sayfa No/Üst-Altbilgi/Metadata/OCR/Adlandırma, hata izolasyonu, Duraklat/İptal, tekil ve ZIP indirme
+  - [x] **Advanced Search (`src/features/search/` + `searchIndexRepository.ts`):** Kalıcı offline `searchIndex` (PDF metin, OCR, defter içeriği, açıklama/not, başlık, etiket), tarih/tür/kaynak/klasör/bölüm filtreleri, `<mark>` vurgulama, doğrudan Workspace sayfasına atlama, isteğe bağlı kaynak gösterimli AI Anlamsal Arama
+  - [x] **Export Center (`src/features/export-center/`):** PDF (düzenlenmiş, orijinal, seçili sayfa, birleşik, sıkıştırılmış, AES-256-GCM şifreli paket), Notebook (PDF/PNG/JPG/DOCX/Markdown + kayıp uyarıları), PDF→DOCX/XLSX, Görsel→PDF, Çalışma Alanı ZIP paketi ve doğrulanabilir tam NEXORA ZIP yedekleme/geri yükleme
 
 ---
 

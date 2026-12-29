@@ -11,6 +11,31 @@ import type {
 import type { PdfPageAnnotation, PdfRecord } from '../../types/pdf';
 import type { WorkspacePreset } from '../../types/workspace';
 
+export type SearchIndexSection =
+  | 'title'
+  | 'pdf-text'
+  | 'ocr'
+  | 'notebook-text'
+  | 'annotation'
+  | 'metadata';
+
+export interface SearchIndexEntry {
+  id: string;
+  docKey: string;
+  docType: 'pdf' | 'notebook';
+  docId: string;
+  title: string;
+  source: 'local' | 'google-drive';
+  folderId?: string | null;
+  tags: string[];
+  section: SearchIndexSection;
+  pageNumber: number;
+  pageId?: string;
+  text: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface NexoraDbSchema extends DBSchema {
   folders: {
     key: string;
@@ -68,6 +93,11 @@ export interface NexoraDbSchema extends DBSchema {
     key: string;
     value: DocumentTagRecord;
   };
+  searchIndex: {
+    key: string;
+    value: SearchIndexEntry;
+    indexes: { byDocKey: string; byDocType: string };
+  };
   settings: {
     key: string;
     value: { key: string; value: unknown; updatedAt: number };
@@ -75,7 +105,7 @@ export interface NexoraDbSchema extends DBSchema {
 }
 
 const DB_NAME = 'nexora-db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 let dbPromise: Promise<IDBPDatabase<NexoraDbSchema>> | null = null;
 
@@ -142,6 +172,11 @@ export function getDb(): Promise<IDBPDatabase<NexoraDbSchema>> {
         }
         if (!db.objectStoreNames.contains('docTags')) {
           db.createObjectStore('docTags', { keyPath: 'docKey' });
+        }
+        if (!db.objectStoreNames.contains('searchIndex')) {
+          const store = db.createObjectStore('searchIndex', { keyPath: 'id' });
+          store.createIndex('byDocKey', 'docKey');
+          store.createIndex('byDocType', 'docType');
         }
         if (!db.objectStoreNames.contains('settings')) {
           db.createObjectStore('settings', { keyPath: 'key' });

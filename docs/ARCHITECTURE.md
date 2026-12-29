@@ -1,0 +1,205 @@
+# NEXORA — Mimari Tasarım ve Geliştirme Yol Haritası
+
+**Slogan:** *NEXORA — Think. Write. Understand.*
+**Durum:** PHASE 1 (Temel Altyapı) & PHASE 2 (Stylus Engine Prototipi)
+
+---
+
+## 1. Proje Mimarisi ve Teknoloji Seçimleri
+
+NEXORA, Windows üzerinde geliştirilip ilk etapta **iPad Air 4 + Apple Pencil 2 + Safari / PWA** ortamında çalışacak, modüler ve özellik tabanlı (*feature-sliced*) bir web uygulaması olarak tasarlanmıştır.
+
+| Katman | Teknoloji | Gerekçe |
+| --- | --- | --- |
+| Arayüz | React 19 + TypeScript (Strict) | Tip güvenliği, bileşen yeniden kullanılabilirliği, sürdürülebilirlik |
+| Build & Dev | Vite 6 | Hızlı HMR, düşük paketleme süresi, kolay yerel ağ (`--host`) iPad testi |
+| Durum Yönetimi | Zustand | Hafif, React yeniden render sayısını sınırlayan seçici (*selector*) abonelikleri |
+| Stil | Modern CSS + Design Tokens | Sıfır runtime maliyeti, açık/koyu tema desteği, kolay iPad responsive yönetimi |
+| Kalem Motoru | HTML Canvas (3 katmanlı) + Pointer Events API | Minimum gecikme, aktif çizimde committed katmanı yeniden çizmeme |
+| Kalıcı Depolama | IndexedDB (`idb`) | Offline-first, büyük stroke/PDF verileri için güvenilir yerel depolama |
+| PWA / Offline | Web App Manifest + Service Worker | iPad Ana Ekrana Ekleme, çevrimdışı açılış ve çalışma |
+| Test & Kalite | Vitest + jsdom + fake-indexeddb + ESLint | Saf motor çekirdeğinin ve depolama katmanının hızlı birim testleri |
+| Gelecek Modüller | PDF.js (Phase 4), OCR (Phase 5), Backend Proxy (Phase 5/7) | API anahtarlarını frontend'e gömmeden güvenli çeviri/AI entegrasyonu |
+
+### Modül İzolasyon Kuralları
+- `features/stylus`: DOM/React bağımsız saf matematik, smoothing, hit-test, history ve capability detector çekirdeğini barındırır. `notebook` ve `pdf-center` aynı motoru kullanır.
+- `services/storage`: Tüm IndexedDB şeması, repository katmanı ve JSON yedekleme işlemleri burada izole edilir.
+- `services/translation`, `services/ai`, `services/ocr`: İleriki aşamalarda sağlayıcıdan bağımsız (*provider abstraction*) arayüzlerle dış dünyaya açılacaktır. Frontend kodunda API anahtarı **hiçbir zaman** bulunmaz.
+
+---
+
+## 2. Klasör Yapısı
+
+```text
+c:\AI\Gemini\NEXORA\
+├── docs/
+│   └── ARCHITECTURE.md
+├── public/
+│   ├── manifest.webmanifest
+│   ├── sw.js
+│   └── icons/
+│       └── nexora-icon.svg
+├── src/
+│   ├── app/
+│   │   ├── App.tsx
+│   │   └── AppShell.tsx
+│   ├── components/
+│   │   ├── NexoraLogo.tsx
+│   │   ├── PhasePlaceholder.tsx
+│   │   └── SaveStatusBadge.tsx
+│   ├── features/
+│   │   ├── ai-assistant/
+│   │   ├── dictionary/
+│   │   ├── library/
+│   │   ├── notebook/
+│   │   ├── pdf-center/
+│   │   ├── settings/
+│   │   ├── smart-translate/
+│   │   └── stylus/
+│   │       ├── capabilities/
+│   │       │   ├── detector.ts
+│   │       │   ├── types.ts
+│   │       │   └── __tests__/detector.test.ts
+│   │       ├── components/
+│   │       │   ├── StylusDiagnosticsPanel.tsx
+│   │       │   └── StylusToolbar.tsx
+│   │       └── engine/
+│   │           ├── hitTest.ts
+│   │           ├── history.ts
+│   │           ├── renderer.ts
+│   │           ├── smoothing.ts
+│   │           ├── StylusCanvas.tsx
+│   │           ├── types.ts
+│   │           └── __tests__/
+│   ├── hooks/
+│   │   └── useAutoSave.ts
+│   ├── services/
+│   │   ├── ai/
+│   │   ├── ocr/
+│   │   ├── storage/
+│   │   │   ├── backupService.ts
+│   │   │   ├── db.ts
+│   │   │   ├── settingsRepository.ts
+│   │   │   ├── strokeRepository.ts
+│   │   │   └── __tests__/strokeRepository.test.ts
+│   │   └── translation/
+│   ├── stores/
+│   │   ├── useAppStore.ts
+│   │   └── useStylusStore.ts
+│   ├── styles/
+│   │   ├── global.css
+│   │   ├── layout.css
+│   │   └── tokens.css
+│   ├── types/
+│   │   ├── navigation.ts
+│   │   └── notebook.ts
+│   ├── utils/
+│   │   └── id.ts
+│   └── main.tsx
+├── index.html
+├── package.json
+├── tsconfig.json
+├── tsconfig.app.json
+├── tsconfig.node.json
+├── vite.config.ts
+├── vitest.config.ts
+└── eslint.config.js
+```
+
+---
+
+## 3. Geliştirme Aşamaları Görev Listesi
+
+- [x] **PHASE 1 — Temel Altyapı**
+  - [x] React + TypeScript (strict) + Vite kurulumu
+  - [x] PWA manifest, ikon ve offline-first Service Worker
+  - [x] Tasarım token sistemi (koyu lacivert, buz mavisi, açık/koyu tema)
+  - [x] iPad-öncelikli katlanabilir ana navigasyon (Library, Notes, PDF Center, Dictionary, AI Assistant, Settings)
+  - [x] IndexedDB şeması (`idb`) ve repository katmanı
+  - [x] Debounced otomatik kayıt + `visibilitychange` / `pagehide` flush + JSON yedekleme/geri yükleme
+- [x] **PHASE 2 — Stylus Engine (Prototip)**
+  - [x] Stylus Capability Layer (sahte özellik taklidi olmadan)
+  - [x] 3 katmanlı HTML Canvas (şablon / kalıcı çizimler / aktif çizim)
+  - [x] Pointer Events + `getCoalescedEvents` desteği
+  - [x] Basınç ve eğim verilerinin yakalanması & araçlara göre çizgi kalınlığı/opaklık eğrisi
+  - [x] Kalem / parmak ayrımı ve avuç içi engelleme (`touchType === 'stylus'` + aktif kalem kilidi)
+  - [x] Sayfa kaydırma ile yazım çakışmaması
+  - [x] Vektörel stroke silgi (AABB hızlı eleme + segment mesafesi)
+  - [x] Undo / Redo (`HistoryManager`, bellek sınırlı)
+  - [x] Canlı Stylus Diagnostics paneli (iPad Air 4 Safari doğrulaması için)
+  - [ ] **Gerçek iPad Air 4 + Apple Pencil 2 Safari saha testi (tamamlanmadan Phase 2 kapanmış sayılmaz)**
+- [ ] **PHASE 3 — Digital Notebook**
+  - [ ] Klasör / alt klasör ve defter yönetimi
+  - [ ] Genişletilmiş sayfa şablonları (Cornell, günlük/haftalık planlayıcı, toplantı notu)
+  - [ ] Alan seçme (lasso), şekil/ok, metin kutusu, görsel ekleme
+  - [ ] Çoklu sayfa yönetimi ve PDF dışa aktarma
+- [ ] **PHASE 4 — PDF Center**
+  - [ ] PDF.js entegrasyonu, çoklu sayfa görüntüleme, yakınlaştırma, döndürme
+  - [ ] Orijinal PDF'i bozmayan ayrı annotation katmanı
+  - [ ] PDF üzerinde kalem/fosforlu çizim ve metin arama
+- [ ] **PHASE 5 — Smart Translate**
+  - [ ] PDF metin katmanı çıkarma + OCR fallback
+  - [ ] Tap / Select / Smart Translate araçları
+  - [ ] Sürüklenebilir çeviri kartı ve önbellekleme
+- [ ] **PHASE 6 — Personal Dictionary**
+  - [ ] Çok dilli kelime modeli (Almanca artikel, çoğul, A1–B2, örnek cümle)
+  - [ ] Filtreleme, arama, kelime kartları ve aralıklı tekrar
+- [ ] **PHASE 7 — AI Study Assistant**
+  - [ ] Provider abstraction + güvenli backend API proxy
+  - [ ] Açıklama, özetleme, soru üretme, gramer kontrolü ve PDF bağlam entegrasyonu
+- [ ] **PHASE 8 — Son Optimizasyon**
+  - [ ] iPad performans/bellek profili, offline ve veri kurtarma testleri, Playwright E2E
+
+---
+
+## 4. Stylus Capability Layer Mimarisi
+
+Web uygulaması donanım özelliklerini varsayamaz; her özellik gerçek tarayıcı API kontrolü veya canlı olay kanıtı ile sınıflandırılır:
+
+- **`supported`**: Tarayıcı API'si veya gerçek donanım olayı ile doğrulandı.
+- **`unverified`**: Tarayıcı API'si mevcut olabilir ancak henüz o cihazdan gerçek `pen` olayı alınmadı.
+- **`unsupported`**: Mevcut Web/Safari ortamında sağlanmıyor; arayüzde aktifmiş gibi **asla** gösterilmez.
+
+`StylusCapabilityDetector` şu alanları izler:
+- `pointerEvents`, `coalescedEvents`, `predictedEvents` (ilk açılışta API kontrolü)
+- `penInput`, `pressure`, `tilt`, `hover`, `barrelRoll` (gerçek `pointerType === 'pen'` olaylarıyla canlı doğrulama)
+- `squeeze`, `hapticFeedback` (iPad Safari Web ortamında şu an `unsupported`)
+
+Canlı telemetri (`StylusTelemetry`) son `pointerType`, basınç (`pressure`), `tiltX`/`tiltY`, `twist`, `coalescedCount`, aktif işaretçi sayısı, reddedilen avuç içi teması (`rejectedPalmEvents`) ve kare hızını (`fps`) raporlar.
+
+---
+
+## 5. Apple Pencil 2 -> Apple Pencil Pro Genişleme Altyapısı
+
+1. **Çekirdek (Apple Pencil 2 — Bugün):** Standart Pointer Events (`pen`, `pressure`, `tiltX`, `tiltY`, `getCoalescedEvents`) üzerinden düşük gecikmeli çizim ve basınç hassasiyeti.
+2. **İsteğe Bağlı Adapter Arayüzü (`StylusExtensionAdapters`):** Gelecekte Safari/iPadOS veya native bir kabuk (ör. WKWebView + Swift köprüsü) gerçek destek sunduğunda devreye girecek bağımsız kancalar:
+   - `onHover`: `buttons === 0` ile gelen gerçek `pen` hareketlerinde imleç önizlemesi.
+   - `onSqueeze`: Donanım sıkma olayı geldiğinde araç menüsü tetikleyicisi.
+   - `onBarrelRoll`: Gerçek `twist !== 0` açısı geldiğinde fırça açısı dönüşümü.
+   - `onHaptic`: Yalnızca gerçek native/web haptic köprüsü mevcutsa geri bildirim.
+3. **Sıfır Taklit Kuralı:** Desteklenmeyen Apple Pencil Pro özellikleri arayüzde sahte düğme veya simülasyon olarak sunulmaz; Diagnostics panelinde açıkça `unsupported` veya `unverified` olarak görünür.
+4. **Native Taşınabilirlik:** `smoothing.ts`, `hitTest.ts`, `history.ts` ve `Stroke` veri modeli React veya tarayıcıya bağımlı değildir; ileride native uygulamaya geçildiğinde aynı ürün mantığı doğrudan korunabilir.
+
+---
+
+## 6. iPad Air 4 Safari İlk Prototip Kapsamı ve Test Planı
+
+### Prototip Kapsamı
+1. Apple Pencil 2 ile düşük gecikmeli, basınç duyarlı yazı yazma (4 kalem karakteri: Dolma, Tükenmez, Kurşun, Fosforlu).
+2. Kalem ve parmak ayrımı + avuç içi koruma (`Sadece Kalem` modunda parmak sayfayı kaydırır, kalem çizer).
+3. Vektörel stroke silgi ve sınırlı bellekli Undo / Redo.
+4. Yazım sırasında sayfanın yanlışlıkla kaydırılmaması veya metin seçme büyütecinin açılmaması.
+5. IndexedDB otomatik kayıt (sayfa yenilense/kapansa da çizimler korunur).
+6. Canlı Stylus Diagnostics paneli ile donanım olaylarının doğrulanması.
+
+### iPad Air 4 Test Prosedürü
+1. Windows bilgisayarda `npm run dev` çalıştırıp aynı Wi-Fi ağındaki iPad Safari'den konsolda görünen `http://<BILGISAYAR_IP>:5173` adresini açın.
+2. (İsteğe bağlı) Safari **Paylaş → Ana Ekrana Ekle** ile PWA modunda da test edin.
+3. Sağ üstteki **Tanılama** düğmesini açıp aşağıdaki kontrolleri işaretleyin:
+   - [ ] Apple Pencil ile yazarken `pointerType: pen` ve değişken `pressure` değeri görünüyor.
+   - [ ] Bastırma arttıkça Dolma Kalem çizgisi belirgin kalınlaşıyor.
+   - [ ] Avuç içi ekrana değdiğinde istem dışı çizgi oluşmuyor ve `Reddedilen Avuç İçi` sayacı artıyor.
+   - [ ] Kalemle yazarken sayfa istemsiz kaymıyor.
+   - [ ] `Sadece Kalem` modunda tek/iki parmakla sayfa akıcı kaydırılıyor.
+   - [ ] Silgi çizgileri temiz biçimde siliyor, Undo/Redo doğru çalışıyor.
+   - [ ] Sayfayı yenilediğinizde çizimler IndexedDB'den geri yükleniyor.

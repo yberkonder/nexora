@@ -53,7 +53,7 @@ export const useStylusStore = create<StylusState>((set) => ({
 
   setTool: (tool) =>
     set((state) => {
-      if (tool === 'eraser') {
+      if (tool === 'eraser' || tool === 'lasso') {
         return { tool };
       }
       const preset = DEFAULT_TOOL_CONFIG[tool];

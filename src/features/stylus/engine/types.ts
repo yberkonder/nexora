@@ -1,5 +1,5 @@
 export type DrawingTool = 'fountain' | 'ballpoint' | 'pencil' | 'highlighter';
-export type StrokeTool = DrawingTool | 'eraser';
+export type StrokeTool = DrawingTool | 'eraser' | 'lasso';
 export type InputMode = 'pencil-only' | 'pen-and-touch' | 'pan';
 
 export interface StrokePoint {

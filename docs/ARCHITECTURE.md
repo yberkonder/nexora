@@ -25,6 +25,7 @@ NEXORA, Windows üzerinde geliştirilip ilk etapta **iPad Air 4 + Apple Pencil 2
 - `features/stylus`: DOM/React bağımsız saf matematik, smoothing, hit-test, history ve capability detector çekirdeğini barındırır. `notebook` ve `pdf-center` aynı motoru kullanır.
 - `services/storage`: Tüm IndexedDB şeması, repository katmanı ve JSON yedekleme işlemleri burada izole edilir.
 - `services/translation`, `services/ai`, `services/ocr`: İleriki aşamalarda sağlayıcıdan bağımsız (*provider abstraction*) arayüzlerle dış dünyaya açılacaktır. Frontend kodunda API anahtarı **hiçbir zaman** bulunmaz.
+- `services/cloud-storage`: Google Drive (birincil bulut PDF kaynağı) ve gelecekteki iCloud Drive gibi sağlayıcılar için bağımsız `CloudStorageProvider` soyutlama katmanı. Orijinal PDF kaynağı ile kullanıcının yerel IndexedDB annotation verisi birbirinden tamamen ayrık tutulur.
 
 ---
 
@@ -75,6 +76,7 @@ c:\AI\Gemini\NEXORA\
 │   │   └── useAutoSave.ts
 │   ├── services/
 │   │   ├── ai/
+│   │   ├── cloud-storage/       # Phase 4B: CloudStorageProvider & Google Drive adapter
 │   │   ├── ocr/
 │   │   ├── storage/
 │   │   │   ├── backupService.ts
@@ -128,27 +130,41 @@ c:\AI\Gemini\NEXORA\
   - [x] Undo / Redo (`HistoryManager`, bellek sınırlı)
   - [x] Canlı Stylus Diagnostics paneli (iPad Air 4 Safari doğrulaması için)
   - [ ] **Gerçek iPad Air 4 + Apple Pencil 2 Safari saha testi (tamamlanmadan Phase 2 kapanmış sayılmaz)**
-- [ ] **PHASE 3 — Digital Notebook**
-  - [ ] Klasör / alt klasör ve defter yönetimi
-  - [ ] Genişletilmiş sayfa şablonları (Cornell, günlük/haftalık planlayıcı, toplantı notu)
-  - [ ] Alan seçme (lasso), şekil/ok, metin kutusu, görsel ekleme
-  - [ ] Çoklu sayfa yönetimi ve PDF dışa aktarma
-- [ ] **PHASE 4 — PDF Center**
-  - [ ] PDF.js entegrasyonu, çoklu sayfa görüntüleme, yakınlaştırma, döndürme
-  - [ ] Orijinal PDF'i bozmayan ayrı annotation katmanı
-  - [ ] PDF üzerinde kalem/fosforlu çizim ve metin arama
-- [ ] **PHASE 5 — Smart Translate**
-  - [ ] PDF metin katmanı çıkarma + OCR fallback
-  - [ ] Tap / Select / Smart Translate araçları
-  - [ ] Sürüklenebilir çeviri kartı ve önbellekleme
-- [ ] **PHASE 6 — Personal Dictionary**
-  - [ ] Çok dilli kelime modeli (Almanca artikel, çoğul, A1–B2, örnek cümle)
-  - [ ] Filtreleme, arama, kelime kartları ve aralıklı tekrar
-- [ ] **PHASE 7 — AI Study Assistant**
-  - [ ] Provider abstraction + güvenli backend API proxy
-  - [ ] Açıklama, özetleme, soru üretme, gramer kontrolü ve PDF bağlam entegrasyonu
-- [ ] **PHASE 8 — Son Optimizasyon**
-  - [ ] iPad performans/bellek profili, offline ve veri kurtarma testleri, Playwright E2E
+- [x] **PHASE 3 — Digital Notebook**
+  - [x] Klasör / alt klasör ve defter yönetimi (`LibraryView` + `notebookRepository`)
+  - [x] 9 sayfa şablonu (Boş, Çizgili, Kareli, Noktalı, Cornell, Haftalık/Günlük Planlayıcı, Toplantı Notu, Serbest)
+  - [x] Alan seçme (lasso) ve taşıma, şekil/ok, metin kutusu, görsel ekleme
+  - [x] Çoklu sayfa yönetimi (ekleme, silme, çoğaltma, sıralama) ve PDF dışa aktarma (`pdf-lib`)
+- [x] **PHASE 4 — PDF Center**
+  - [x] **PHASE 4A — PDF.js & Bağımsız Annotation Katmanı**
+    - [x] Yerel PDF içe aktarma (bulut bağlantısı olmadan da tam destek)
+    - [x] PDF.js entegrasyonu, çoklu sayfa görüntüleme, yakınlaştırma, döndürme, boş sayfa ekleme/gizleme
+    - [x] Orijinal PDF'i bozmayan ayrı annotation katmanı (`annotations` store)
+    - [x] PDF üzerinde kalem/fosforlu çizim, metin arama ve PDF dışa aktarma (`pdf-lib`)
+  - [x] **PHASE 4B — Storage Provider & Google Drive Entegrasyonu**
+    - [x] Bağımsız `CloudStorageProvider` arayüzü (`src/services/cloud-storage/`)
+    - [x] Google OAuth 2.0 bağlantısı ve dar kapsamlı `drive.file` kapsamı
+    - [x] Google Picker API ile Drive içinden PDF seçme ve PDF Center'da listeleme
+    - [x] Drive API v3 ile metadata kaydı, kontrollü indirme ve değişiklik algılama (`hasRemoteFileUpdated`)
+    - [x] Orijinal PDF'in Drive'da korunması; çizim/notların yerel IndexedDB üzerinde bağımsız saklanması
+    - [x] Erişim/oturum/silinme hataları için anlaşılır Türkçe mesajlar
+    - [x] İsteğe bağlı Drive açıklama yedeklemesi (`backupAnnotations` / `restoreAnnotations`)
+- [x] **PHASE 5 — Smart Translate**
+  - [x] PDF metin katmanı çıkarma + lazy `tesseract.js` OCR fallback (koordinatlı kelime kutuları)
+  - [x] Tap / Select / Smart Translate araçları
+  - [x] Sürüklenebilir, küçültülebilir, telaffuzlu çeviri kartı (`TranslateCard`) ve IndexedDB önbellekleme
+  - [x] Tek dokunuşla Kişisel Sözlüğe kaydetme
+- [x] **PHASE 6 — Personal Dictionary**
+  - [x] Çok dilli kelime modeli (Almanca artikel, çoğul, A1–B2, örnek cümle, CSV dışa aktarma)
+  - [x] Filtreleme, arama, kelime kartları, SM-2 aralıklı tekrar, çoktan seçmeli ve hatırlama testleri
+- [x] **PHASE 7 — AI Study Assistant**
+  - [x] Provider abstraction + yapılandırılabilir proxy (`OpenAiCompatibleProxyProvider`, sıfır gömülü anahtar)
+  - [x] 12 çalışma aksiyonu (açıklama, özetleme, soru/test, Almanca düzeltme, gramer, kelime çıkarma, çalışma planı)
+  - [x] PDF üzerinde açılır yan panel (`AiStudyDrawer`) ve tek dokunuşla sözlüğe kelime aktarma
+- [x] **PHASE 8 — Son Optimizasyon**
+  - [x] Lazy-loading (`React.lazy` + dinamik `pdfjs-dist`/`pdf-lib`/`tesseract.js`), IndexedDB v2 migration, SW v3
+  - [x] 11/11 Vitest test dosyası (29/29 test), `tsc -b --noEmit`, `eslint .` ve `/nexora/` production build doğrulaması
+  - [ ] **Gerçek iPad Air 4 + Apple Pencil 2 Safari saha testi ve canlı Google Drive/AI proxy doğrulaması (kullanıcı onayı bekleniyor)**
 
 ---
 

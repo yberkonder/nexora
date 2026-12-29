@@ -20,6 +20,7 @@ export function renderPageTemplate(
   const lineColor = readCssColor('--nx-paper-line', theme === 'dark' ? '#213450' : '#DCE6F2');
   const dotColor = readCssColor('--nx-paper-dot', theme === 'dark' ? '#31496D' : '#BCCBE0');
   const marginColor = readCssColor('--nx-paper-margin', theme === 'dark' ? '#6E3841' : '#F2B8B5');
+  const headingColor = readCssColor('--nx-text-muted', theme === 'dark' ? '#6C7F99' : '#76859B');
 
   ctx.save();
   ctx.fillStyle = paperBg;
@@ -37,7 +38,6 @@ export function renderPageTemplate(
     }
     ctx.stroke();
 
-    // Subtle vertical margin line
     ctx.strokeStyle = marginColor;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
@@ -68,15 +68,168 @@ export function renderPageTemplate(
         ctx.fill();
       }
     }
+  } else if (template === 'cornell') {
+    const cueX = Math.round(width * 0.28);
+    const headerY = 92;
+    const summaryY = Math.round(height * 0.82);
+
+    ctx.strokeStyle = marginColor;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, headerY + 0.5);
+    ctx.lineTo(width, headerY + 0.5);
+    ctx.moveTo(cueX + 0.5, headerY);
+    ctx.lineTo(cueX + 0.5, summaryY);
+    ctx.moveTo(0, summaryY + 0.5);
+    ctx.lineTo(width, summaryY + 0.5);
+    ctx.stroke();
+
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let y = headerY + 34; y < summaryY - 12; y += 34) {
+      ctx.moveTo(cueX + 12, y + 0.5);
+      ctx.lineTo(width - 28, y + 0.5);
+    }
+    for (let y = summaryY + 48; y < height - 28; y += 32) {
+      ctx.moveTo(28, y + 0.5);
+      ctx.lineTo(width - 28, y + 0.5);
+    }
+    ctx.stroke();
+
+    ctx.fillStyle = headingColor;
+    ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('KONU / TARİH', 28, 36);
+    ctx.fillText('ANAHTAR KELİMELER / SORULAR', 28, headerY + 24);
+    ctx.fillText('NOTLAR', cueX + 16, headerY + 24);
+    ctx.fillText('ÖZET', 28, summaryY + 24);
+  } else if (template === 'weekly-planner') {
+    const days = ['PAZARTESİ', 'SALI', 'ÇARŞAMBA', 'PERŞEMBE', 'CUMA', 'CUMARTESİ', 'PAZAR', 'HEDEF / NOTLAR'];
+    const padX = 32;
+    const padTop = 86;
+    const cols = 2;
+    const rows = 4;
+    const gap = 16;
+    const cellW = (width - padX * 2 - gap) / cols;
+    const cellH = (height - padTop - 36 - gap * (rows - 1)) / rows;
+
+    ctx.fillStyle = headingColor;
+    ctx.font = '700 18px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('HAFTALIK PLANLAYICI', padX, 52);
+
+    days.forEach((label, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const x = padX + col * (cellW + gap);
+      const y = padTop + row * (cellH + gap);
+
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(x, y, cellW, cellH);
+
+      ctx.fillStyle = headingColor;
+      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText(label, x + 12, y + 22);
+
+      ctx.beginPath();
+      for (let ly = y + 52; ly < y + cellH - 12; ly += 28) {
+        ctx.moveTo(x + 12, ly + 0.5);
+        ctx.lineTo(x + cellW - 12, ly + 0.5);
+      }
+      ctx.stroke();
+    });
+  } else if (template === 'daily-planner') {
+    const padX = 34;
+    const splitX = Math.round(width * 0.54);
+    ctx.fillStyle = headingColor;
+    ctx.font = '700 18px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('GÜNLÜK PLANLAYICI', padX, 52);
+    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('SAATLİK PROGRAM', padX, 92);
+    ctx.fillText('ÖNCELİKLER', splitX + 18, 92);
+    ctx.fillText('YAPILACAKLAR', splitX + 18, 340);
+    ctx.fillText('NOTLAR', splitX + 18, 720);
+
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(splitX, 78);
+    ctx.lineTo(splitX, height - 36);
+    for (let hour = 7; hour <= 22; hour += 1) {
+      const y = 114 + (hour - 7) * 66;
+      ctx.moveTo(padX, y + 0.5);
+      ctx.lineTo(splitX - 18, y + 0.5);
+    }
+    for (let y = 118; y < 300; y += 36) {
+      ctx.moveTo(splitX + 18, y + 0.5);
+      ctx.lineTo(width - padX, y + 0.5);
+    }
+    for (let y = 368; y < 680; y += 34) {
+      ctx.moveTo(splitX + 18, y + 0.5);
+      ctx.lineTo(width - padX, y + 0.5);
+    }
+    for (let y = 748; y < height - 36; y += 34) {
+      ctx.moveTo(splitX + 18, y + 0.5);
+      ctx.lineTo(width - padX, y + 0.5);
+    }
+    ctx.stroke();
+
+    ctx.fillStyle = headingColor;
+    ctx.font = '500 11px ui-monospace, Menlo, monospace';
+    for (let hour = 7; hour <= 22; hour += 1) {
+      const y = 114 + (hour - 7) * 66;
+      ctx.fillText(`${String(hour).padStart(2, '0')}:00`, padX, y - 6);
+    }
+  } else if (template === 'meeting-notes') {
+    const padX = 36;
+    ctx.fillStyle = headingColor;
+    ctx.font = '700 18px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('TOPLANTI NOTU', padX, 52);
+
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(padX, 74, width - padX * 2, 108);
+    ctx.beginPath();
+    ctx.moveTo(padX, 128);
+    ctx.lineTo(width - padX, 128);
+    ctx.moveTo(width / 2, 74);
+    ctx.lineTo(width / 2, 128);
+    ctx.stroke();
+
+    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('BAŞLIK', padX + 12, 94);
+    ctx.fillText('TARİH / KATILIMCILAR', width / 2 + 12, 94);
+    ctx.fillText('GÜNDEM', padX + 12, 148);
+    ctx.fillText('NOTLAR & KARARLAR', padX, 214);
+    ctx.fillText('AKSİYON MADDELERİ', padX, Math.round(height * 0.74));
+
+    ctx.beginPath();
+    for (let y = 238; y < Math.round(height * 0.71); y += 34) {
+      ctx.moveTo(padX, y + 0.5);
+      ctx.lineTo(width - padX, y + 0.5);
+    }
+    for (let y = Math.round(height * 0.76) + 12; y < height - 40; y += 36) {
+      ctx.rect(padX, y - 12, 14, 14);
+      ctx.moveTo(padX + 26, y + 0.5);
+      ctx.lineTo(width - padX, y + 0.5);
+    }
+    ctx.stroke();
+  } else if (template === 'freeform') {
+    const step = 48;
+    ctx.fillStyle = dotColor;
+    ctx.globalAlpha = 0.5;
+    for (let y = step; y < height; y += step) {
+      for (let x = step; x < width; x += step) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
 
   ctx.restore();
 }
 
-/**
- * Renders a single stroke using smooth quadratic Bézier midpoints and variable width.
- * For highlighters on light paper, uses 'multiply' so underlying ink remains crisp.
- */
 export function renderStroke(
   ctx: CanvasRenderingContext2D,
   stroke: Stroke,
@@ -118,7 +271,6 @@ export function renderStroke(
     return;
   }
 
-  // Variable-width ink & pencil rendering
   if (points.length === 1) {
     const p = points[0];
     const w = computeStrokeWidth(tool, baseWidth, p.pressure);

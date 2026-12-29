@@ -1,22 +1,46 @@
-import { useEffect, useRef } from 'react';
-import { AiAssistantView } from '../features/ai-assistant/AiAssistantView';
-import { DictionaryView } from '../features/dictionary/DictionaryView';
-import { LibraryView } from '../features/library/LibraryView';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { NotebookWorkspace } from '../features/notebook/NotebookWorkspace';
-import { PdfCenterView } from '../features/pdf-center/PdfCenterView';
 import { SettingsView } from '../features/settings/SettingsView';
 import { loadUserSettings, saveUserSettings } from '../services/storage/settingsRepository';
 import { useAppStore } from '../stores/useAppStore';
 import { useStylusStore } from '../stores/useStylusStore';
 import { AppShell } from './AppShell';
 
+const LibraryView = lazy(() =>
+  import('../features/library/LibraryView').then((m) => ({ default: m.LibraryView }))
+);
+const PdfCenterView = lazy(() =>
+  import('../features/pdf-center/PdfCenterView').then((m) => ({ default: m.PdfCenterView }))
+);
+const DictionaryView = lazy(() =>
+  import('../features/dictionary/DictionaryView').then((m) => ({ default: m.DictionaryView }))
+);
+const AiAssistantView = lazy(() =>
+  import('../features/ai-assistant/AiAssistantView').then((m) => ({ default: m.AiAssistantView }))
+);
+
+function SectionLoading() {
+  return (
+    <div style={{ padding: 32, textAlign: 'center', color: 'var(--nx-text-muted)', fontSize: 13.5 }}>
+      Modül yükleniyor...
+    </div>
+  );
+}
+
 export function App() {
   const activeSection = useAppStore((s) => s.activeSection);
   const theme = useAppStore((s) => s.theme);
   const pageTemplate = useAppStore((s) => s.pageTemplate);
+  const googleClientId = useAppStore((s) => s.googleClientId);
+  const googlePickerApiKey = useAppStore((s) => s.googlePickerApiKey);
+  const aiProxyUrl = useAppStore((s) => s.aiProxyUrl);
+  const aiModel = useAppStore((s) => s.aiModel);
+  const translateProxyUrl = useAppStore((s) => s.translateProxyUrl);
+
   const setTheme = useAppStore((s) => s.setTheme);
   const setPageTemplate = useAppStore((s) => s.setPageTemplate);
   const setIsOnline = useAppStore((s) => s.setIsOnline);
+  const setIntegrationSettings = useAppStore((s) => s.setIntegrationSettings);
 
   const inputMode = useStylusStore((s) => s.inputMode);
   const palmRejection = useStylusStore((s) => s.palmRejection);
@@ -27,7 +51,6 @@ export function App() {
 
   const hydratedRef = useRef(false);
 
-  // Hydrate persisted user preferences from IndexedDB
   useEffect(() => {
     let active = true;
     loadUserSettings().then((settings) => {
@@ -37,14 +60,20 @@ export function App() {
       setInputMode(settings.inputMode);
       setPalmRejection(settings.palmRejection);
       setShowDiagnostics(settings.showDiagnostics);
+      setIntegrationSettings({
+        googleClientId: settings.googleClientId,
+        googlePickerApiKey: settings.googlePickerApiKey,
+        aiProxyUrl: settings.aiProxyUrl,
+        aiModel: settings.aiModel,
+        translateProxyUrl: settings.translateProxyUrl,
+      });
       hydratedRef.current = true;
     });
     return () => {
       active = false;
     };
-  }, [setTheme, setPageTemplate, setInputMode, setPalmRejection, setShowDiagnostics]);
+  }, [setTheme, setPageTemplate, setInputMode, setPalmRejection, setShowDiagnostics, setIntegrationSettings]);
 
-  // Persist preference changes back to IndexedDB
   useEffect(() => {
     if (!hydratedRef.current) return;
     void saveUserSettings({
@@ -53,10 +82,25 @@ export function App() {
       palmRejection,
       pageTemplate,
       showDiagnostics,
+      googleClientId,
+      googlePickerApiKey,
+      aiProxyUrl,
+      aiModel,
+      translateProxyUrl,
     }).catch(() => undefined);
-  }, [theme, inputMode, palmRejection, pageTemplate, showDiagnostics]);
+  }, [
+    theme,
+    inputMode,
+    palmRejection,
+    pageTemplate,
+    showDiagnostics,
+    googleClientId,
+    googlePickerApiKey,
+    aiProxyUrl,
+    aiModel,
+    translateProxyUrl,
+  ]);
 
-  // Track online / offline transitions
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
@@ -71,15 +115,31 @@ export function App() {
   const renderSection = () => {
     switch (activeSection) {
       case 'library':
-        return <LibraryView />;
+        return (
+          <Suspense fallback={<SectionLoading />}>
+            <LibraryView />
+          </Suspense>
+        );
       case 'notes':
         return <NotebookWorkspace />;
       case 'pdf-center':
-        return <PdfCenterView />;
+        return (
+          <Suspense fallback={<SectionLoading />}>
+            <PdfCenterView />
+          </Suspense>
+        );
       case 'dictionary':
-        return <DictionaryView />;
+        return (
+          <Suspense fallback={<SectionLoading />}>
+            <DictionaryView />
+          </Suspense>
+        );
       case 'ai-assistant':
-        return <AiAssistantView />;
+        return (
+          <Suspense fallback={<SectionLoading />}>
+            <AiAssistantView />
+          </Suspense>
+        );
       case 'settings':
         return <SettingsView />;
     }

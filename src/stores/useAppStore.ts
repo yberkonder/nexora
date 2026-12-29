@@ -11,6 +11,11 @@ interface AppState {
   lastSavedAt: number | null;
   saveError: string | null;
   isOnline: boolean;
+  googleClientId: string;
+  googlePickerApiKey: string;
+  aiProxyUrl: string;
+  aiModel: string;
+  translateProxyUrl: string;
   setActiveSection: (section: NavSection) => void;
   setSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;
@@ -18,6 +23,13 @@ interface AppState {
   setPageTemplate: (template: PageTemplate) => void;
   setSaveState: (status: SaveStatus, error?: string | null) => void;
   setIsOnline: (online: boolean) => void;
+  setIntegrationSettings: (partial: {
+    googleClientId?: string;
+    googlePickerApiKey?: string;
+    aiProxyUrl?: string;
+    aiModel?: string;
+    translateProxyUrl?: string;
+  }) => void;
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -29,6 +41,11 @@ export const useAppStore = create<AppState>((set) => ({
   lastSavedAt: null,
   saveError: null,
   isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+  googleClientId: '',
+  googlePickerApiKey: '',
+  aiProxyUrl: '',
+  aiModel: '',
+  translateProxyUrl: '',
 
   setActiveSection: (activeSection) => set({ activeSection }),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
@@ -50,4 +67,5 @@ export const useAppStore = create<AppState>((set) => ({
           : state.lastSavedAt,
     })),
   setIsOnline: (isOnline) => set({ isOnline }),
+  setIntegrationSettings: (partial) => set((state) => ({ ...state, ...partial })),
 }));

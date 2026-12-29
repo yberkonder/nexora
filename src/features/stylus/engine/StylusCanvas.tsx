@@ -7,6 +7,12 @@ import { StylusCapabilityDetector } from '../capabilities/detector';
 import type { StylusExtensionAdapters } from '../capabilities/types';
 import { hitTestStroke } from './hitTest';
 import { HistoryManager } from './history';
+import {
+  findStrokesInPolygon,
+  translateStroke,
+  unionBoundingBoxes,
+  type Point2D,
+} from './lasso';
 import { renderPageTemplate, renderStroke, renderStrokeList } from './renderer';
 import { computeBoundingBox, shouldAcceptPoint } from './smoothing';
 import type { DrawingTool, Stroke, StrokePoint } from './types';
@@ -19,6 +25,8 @@ export interface StylusCanvasHandle {
   undo: () => void;
   redo: () => void;
   clearPage: () => void;
+  deleteSelected: () => void;
+  clearSelection: () => void;
   replaceStrokes: (strokes: Stroke[]) => void;
 }
 
@@ -29,12 +37,26 @@ interface StylusCanvasProps {
   template: PageTemplate;
   initialStrokes: Stroke[];
   onStrokesChange: (strokes: Stroke[]) => void;
+  onSelectionChange?: (count: number) => void;
+  transparentPaper?: boolean;
+  disabled?: boolean;
   extensionAdapters?: StylusExtensionAdapters;
 }
 
 export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasProps>(
   function StylusCanvas(
-    { pageId, width, height, template, initialStrokes, onStrokesChange, extensionAdapters },
+    {
+      pageId,
+      width,
+      height,
+      template,
+      initialStrokes,
+      onStrokesChange,
+      onSelectionChange,
+      transparentPaper = false,
+      disabled = false,
+      extensionAdapters,
+    },
     ref
   ) {
     const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -53,7 +75,6 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
     const setCapabilities = useStylusStore((s) => s.setCapabilities);
     const setTelemetry = useStylusStore((s) => s.setTelemetry);
 
-    // Mutable engine refs to avoid React re-renders during 120Hz/60Hz pen drawing
     const strokesRef = useRef<Stroke[]>(initialStrokes);
     const historyRef = useRef<HistoryManager>(new HistoryManager(100));
     const detectorRef = useRef<StylusCapabilityDetector>(new StylusCapabilityDetector());
@@ -61,6 +82,17 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
     const activePointerIdRef = useRef<number | null>(null);
     const activePenPointerIdRef = useRef<number | null>(null);
     const erasedBatchRef = useRef<Array<{ stroke: Stroke; index: number }>>([]);
+    const lassoPolygonRef = useRef<Point2D[]>([]);
+    const selectedIdsRef = useRef<Set<string>>(new Set());
+    const dragStateRef = useRef<{
+      startX: number;
+      startY: number;
+      lastX: number;
+      lastY: number;
+      totalDx: number;
+      totalDy: number;
+    } | null>(null);
+
     const rafIdRef = useRef<number | null>(null);
     const telemetryRafRef = useRef<number | null>(null);
     const lastTelemetryPushRef = useRef<number>(0);
@@ -68,7 +100,6 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
     const dprRef = useRef<number>(1);
     const activePointersSetRef = useRef<Set<number>>(new Set());
 
-    // Keep latest props/settings in refs for zero-overhead pointer handlers
     const settingsRef = useRef({
       pageId,
       theme,
@@ -79,7 +110,10 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
       eraserRadius,
       inputMode,
       palmRejection,
+      transparentPaper,
+      disabled,
       onStrokesChange,
+      onSelectionChange,
       extensionAdapters,
     });
     settingsRef.current = {
@@ -92,7 +126,10 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
       eraserRadius,
       inputMode,
       palmRejection,
+      transparentPaper,
+      disabled,
       onStrokesChange,
+      onSelectionChange,
       extensionAdapters,
     };
 
@@ -110,7 +147,11 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       ctx.setTransform(dprRef.current, 0, 0, dprRef.current, 0, 0);
-      renderPageTemplate(ctx, width, height, template, settingsRef.current.theme);
+      if (settingsRef.current.transparentPaper) {
+        ctx.clearRect(0, 0, width, height);
+      } else {
+        renderPageTemplate(ctx, width, height, template, settingsRef.current.theme);
+      }
     }, [width, height, template]);
 
     const redrawCommitted = useCallback(() => {
@@ -122,32 +163,59 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
       renderStrokeList(ctx, width, height, strokesRef.current, settingsRef.current.theme);
     }, [width, height]);
 
-    const clearActiveCanvas = useCallback(() => {
+    const renderActiveOverlay = useCallback(() => {
       const canvas = activeCanvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       ctx.setTransform(dprRef.current, 0, 0, dprRef.current, 0, 0);
       ctx.clearRect(0, 0, width, height);
-    }, [width, height]);
 
-    const flushActiveStrokeRender = useCallback(() => {
-      rafIdRef.current = null;
-      const canvas = activeCanvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.setTransform(dprRef.current, 0, 0, dprRef.current, 0, 0);
-      ctx.clearRect(0, 0, width, height);
       if (activeStrokeRef.current) {
         renderStroke(ctx, activeStrokeRef.current, settingsRef.current.theme);
       }
 
+      const polygon = lassoPolygonRef.current;
+      if (polygon.length > 1) {
+        ctx.save();
+        ctx.strokeStyle = '#2563EB';
+        ctx.fillStyle = 'rgba(37, 99, 235, 0.08)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(polygon[0].x, polygon[0].y);
+        for (let i = 1; i < polygon.length; i += 1) {
+          ctx.lineTo(polygon[i].x, polygon[i].y);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (selectedIdsRef.current.size > 0) {
+        const selectedStrokes = strokesRef.current.filter((s) => selectedIdsRef.current.has(s.id));
+        const box = unionBoundingBoxes(selectedStrokes);
+        if (box) {
+          ctx.save();
+          ctx.strokeStyle = '#2563EB';
+          ctx.fillStyle = 'rgba(37, 99, 235, 0.06)';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([5, 4]);
+          ctx.strokeRect(box.minX - 6, box.minY - 6, box.maxX - box.minX + 12, box.maxY - box.minY + 12);
+          ctx.fillRect(box.minX - 6, box.minY - 6, box.maxX - box.minX + 12, box.maxY - box.minY + 12);
+          ctx.restore();
+        }
+      }
+    }, [width, height]);
+
+    const flushActiveStrokeRender = useCallback(() => {
+      rafIdRef.current = null;
+      renderActiveOverlay();
+
       const now = performance.now();
       const fc = frameCounterRef.current;
-      if (fc.lastTs === 0) {
-        fc.lastTs = now;
-      }
+      if (fc.lastTs === 0) fc.lastTs = now;
       fc.count += 1;
       if (now - fc.lastTs >= 400) {
         const fps = Math.round((fc.count * 1000) / (now - fc.lastTs));
@@ -155,7 +223,7 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
         fc.count = 0;
         fc.lastTs = now;
       }
-    }, [width, height]);
+    }, [renderActiveOverlay]);
 
     const scheduleActiveRender = useCallback(() => {
       if (rafIdRef.current === null) {
@@ -182,7 +250,6 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
       [setTelemetry]
     );
 
-    // Initialize and resize canvases with clamped DPR for iPad Air 4 optimal performance
     const setupCanvases = useCallback(() => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       dprRef.current = dpr;
@@ -198,8 +265,8 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
 
       redrawTemplate();
       redrawCommitted();
-      clearActiveCanvas();
-    }, [width, height, redrawTemplate, redrawCommitted, clearActiveCanvas]);
+      renderActiveOverlay();
+    }, [width, height, redrawTemplate, redrawCommitted, renderActiveOverlay]);
 
     useEffect(() => {
       setupCanvases();
@@ -208,17 +275,20 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
     useEffect(() => {
       redrawTemplate();
       redrawCommitted();
-    }, [theme, template, redrawTemplate, redrawCommitted]);
+      renderActiveOverlay();
+    }, [theme, template, transparentPaper, redrawTemplate, redrawCommitted, renderActiveOverlay]);
 
-    // Sync initial strokes when page loads asynchronously from IndexedDB
     useEffect(() => {
       strokesRef.current = initialStrokes;
+      selectedIdsRef.current.clear();
+      lassoPolygonRef.current = [];
       historyRef.current.clear();
       redrawCommitted();
+      renderActiveOverlay();
       syncHistoryUi();
-    }, [initialStrokes, redrawCommitted, syncHistoryUi]);
+      settingsRef.current.onSelectionChange?.(0);
+    }, [initialStrokes, pageId, redrawCommitted, renderActiveOverlay, syncHistoryUi]);
 
-    // Push initial capability matrix once on mount
     useEffect(() => {
       setCapabilities(detectorRef.current.getCapabilities());
       setTelemetry(detectorRef.current.getTelemetry());
@@ -231,8 +301,11 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
           const next = historyRef.current.undo(strokesRef.current);
           if (next !== strokesRef.current) {
             strokesRef.current = next;
+            selectedIdsRef.current.clear();
             redrawCommitted();
+            renderActiveOverlay();
             syncHistoryUi();
+            settingsRef.current.onSelectionChange?.(0);
             settingsRef.current.onStrokesChange(next);
           }
         },
@@ -240,8 +313,11 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
           const next = historyRef.current.redo(strokesRef.current);
           if (next !== strokesRef.current) {
             strokesRef.current = next;
+            selectedIdsRef.current.clear();
             redrawCommitted();
+            renderActiveOverlay();
             syncHistoryUi();
+            settingsRef.current.onSelectionChange?.(0);
             settingsRef.current.onStrokesChange(next);
           }
         },
@@ -249,35 +325,68 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
           if (strokesRef.current.length === 0) return;
           historyRef.current.push({ type: 'clear-page', previous: [...strokesRef.current] });
           strokesRef.current = [];
+          selectedIdsRef.current.clear();
           redrawCommitted();
+          renderActiveOverlay();
           syncHistoryUi();
+          settingsRef.current.onSelectionChange?.(0);
           settingsRef.current.onStrokesChange([]);
+        },
+        deleteSelected: () => {
+          if (selectedIdsRef.current.size === 0) return;
+          const removed: Array<{ stroke: Stroke; index: number }> = [];
+          const survivors: Stroke[] = [];
+          strokesRef.current.forEach((s, index) => {
+            if (selectedIdsRef.current.has(s.id)) removed.push({ stroke: s, index });
+            else survivors.push(s);
+          });
+          if (removed.length === 0) return;
+          strokesRef.current = survivors;
+          selectedIdsRef.current.clear();
+          historyRef.current.push({ type: 'erase-strokes', removed });
+          redrawCommitted();
+          renderActiveOverlay();
+          syncHistoryUi();
+          settingsRef.current.onSelectionChange?.(0);
+          settingsRef.current.onStrokesChange(survivors);
+        },
+        clearSelection: () => {
+          selectedIdsRef.current.clear();
+          lassoPolygonRef.current = [];
+          renderActiveOverlay();
+          settingsRef.current.onSelectionChange?.(0);
         },
         replaceStrokes: (strokes: Stroke[]) => {
           strokesRef.current = strokes;
+          selectedIdsRef.current.clear();
           historyRef.current.clear();
           redrawCommitted();
+          renderActiveOverlay();
           syncHistoryUi();
+          settingsRef.current.onSelectionChange?.(0);
         },
       }),
-      [redrawCommitted, syncHistoryUi]
+      [redrawCommitted, renderActiveOverlay, syncHistoryUi]
     );
 
-    const getCanvasPoint = useCallback((clientX: number, clientY: number, e: PointerEvent): StrokePoint => {
-      const canvas = activeCanvasRef.current;
-      const rect = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0, width, height };
-      const scaleX = canvas ? width / (rect.width || width) : 1;
-      const scaleY = canvas ? height / (rect.height || height) : 1;
-      const pressure = e.pointerType === 'pen' ? e.pressure : e.pressure > 0 ? e.pressure : 0.5;
-      return {
-        x: (clientX - rect.left) * scaleX,
-        y: (clientY - rect.top) * scaleY,
-        pressure,
-        tiltX: e.tiltX || 0,
-        tiltY: e.tiltY || 0,
-        timestamp: e.timeStamp || Date.now(),
-      };
-    }, [width, height]);
+    const getCanvasPoint = useCallback(
+      (clientX: number, clientY: number, e: PointerEvent): StrokePoint => {
+        const canvas = activeCanvasRef.current;
+        const rect = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0, width, height };
+        const scaleX = canvas ? width / (rect.width || width) : 1;
+        const scaleY = canvas ? height / (rect.height || height) : 1;
+        const pressure = e.pointerType === 'pen' ? e.pressure : e.pressure > 0 ? e.pressure : 0.5;
+        return {
+          x: (clientX - rect.left) * scaleX,
+          y: (clientY - rect.top) * scaleY,
+          pressure,
+          tiltX: e.tiltX || 0,
+          tiltY: e.tiltY || 0,
+          timestamp: e.timeStamp || Date.now(),
+        };
+      },
+      [width, height]
+    );
 
     const eraseAt = useCallback(
       (x: number, y: number) => {
@@ -304,7 +413,6 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
       [redrawCommitted]
     );
 
-    // Attach native pointer + Safari touch listeners directly for non-passive preventDefault
     useEffect(() => {
       const canvas = activeCanvasRef.current;
       if (!canvas) return;
@@ -328,8 +436,8 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
       };
 
       const canDrawWithPointer = (pointerType: string): boolean => {
-        const { inputMode: mode } = settingsRef.current;
-        if (mode === 'pan') return false;
+        const { inputMode: mode, disabled: isDisabled } = settingsRef.current;
+        if (isDisabled || mode === 'pan') return false;
         if (pointerType === 'pen') return true;
         if (pointerType === 'mouse') return true;
         if (pointerType === 'touch') return mode === 'pen-and-touch';
@@ -337,8 +445,8 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
       };
 
       const handleTouchStart = (e: TouchEvent) => {
-        const { inputMode: mode, palmRejection: rejectPalm } = settingsRef.current;
-        if (mode === 'pan') return;
+        const { inputMode: mode, palmRejection: rejectPalm, disabled: isDisabled } = settingsRef.current;
+        if (isDisabled || mode === 'pan') return;
 
         let hasStylusTouch = false;
         for (let i = 0; i < e.touches.length; i += 1) {
@@ -349,15 +457,7 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
           }
         }
 
-        if (mode === 'pen-and-touch') {
-          if (e.cancelable) e.preventDefault();
-          return;
-        }
-
-        // In 'pencil-only' mode:
-        // - Prevent Safari scrolling/zooming when Apple Pencil touches the screen.
-        // - If a pen is already actively writing and a palm/finger touches down, block it.
-        if (hasStylusTouch) {
+        if (mode === 'pen-and-touch' || hasStylusTouch) {
           if (e.cancelable) e.preventDefault();
         } else if (rejectPalm && activePenPointerIdRef.current !== null) {
           if (e.cancelable) e.preventDefault();
@@ -367,8 +467,8 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
       };
 
       const handleTouchMove = (e: TouchEvent) => {
-        const { inputMode: mode, palmRejection: rejectPalm } = settingsRef.current;
-        if (mode === 'pan') return;
+        const { inputMode: mode, palmRejection: rejectPalm, disabled: isDisabled } = settingsRef.current;
+        if (isDisabled || mode === 'pan') return;
 
         let hasStylusTouch = false;
         for (let i = 0; i < e.touches.length; i += 1) {
@@ -402,9 +502,7 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
           pageId: currentPageId,
         } = settingsRef.current;
 
-        if (e.pointerType === 'pen') {
-          activePenPointerIdRef.current = e.pointerId;
-        }
+        if (e.pointerType === 'pen') activePenPointerIdRef.current = e.pointerId;
 
         if (!canDrawWithPointer(e.pointerType)) {
           if (rejectPalm && activePenPointerIdRef.current !== null && e.pointerType === 'touch') {
@@ -414,7 +512,6 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
           return;
         }
 
-        // Ignore secondary touch while pen is already active
         if (activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
           if (e.pointerType === 'touch' && rejectPalm) {
             detectorRef.current.incrementRejectedPalm();
@@ -430,7 +527,7 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
         try {
           canvas.setPointerCapture(e.pointerId);
         } catch {
-          // Pointer capture may fail in synthetic test events
+          // Ignore synthetic events
         }
 
         const point = getCanvasPoint(e.clientX, e.clientY, e);
@@ -441,7 +538,44 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
           return;
         }
 
-        const newStroke: Stroke = {
+        if (activeTool === 'lasso') {
+          // Check if tapping inside existing selection box to drag it
+          if (selectedIdsRef.current.size > 0) {
+            const selected = strokesRef.current.filter((s) => selectedIdsRef.current.has(s.id));
+            const box = unionBoundingBoxes(selected);
+            if (
+              box &&
+              point.x >= box.minX - 8 &&
+              point.x <= box.maxX + 8 &&
+              point.y >= box.minY - 8 &&
+              point.y <= box.maxY + 8
+            ) {
+              dragStateRef.current = {
+                startX: point.x,
+                startY: point.y,
+                lastX: point.x,
+                lastY: point.y,
+                totalDx: 0,
+                totalDy: 0,
+              };
+              return;
+            }
+          }
+
+          selectedIdsRef.current.clear();
+          settingsRef.current.onSelectionChange?.(0);
+          lassoPolygonRef.current = [{ x: point.x, y: point.y }];
+          scheduleActiveRender();
+          return;
+        }
+
+        // Clear any lingering lasso selection when starting to draw
+        if (selectedIdsRef.current.size > 0) {
+          selectedIdsRef.current.clear();
+          settingsRef.current.onSelectionChange?.(0);
+        }
+
+        activeStrokeRef.current = {
           id: createId('str'),
           pageId: currentPageId,
           tool: activeTool as DrawingTool,
@@ -453,7 +587,6 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
           createdAt: Date.now(),
         };
 
-        activeStrokeRef.current = newStroke;
         scheduleActiveRender();
       };
 
@@ -464,7 +597,6 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
 
         observeEvent(e, samples.length);
 
-        // Optional future Apple Pencil Pro hover hook (never fired unless real hover event occurs)
         if (e.pointerType === 'pen' && e.buttons === 0 && activePointerIdRef.current === null) {
           settingsRef.current.extensionAdapters?.onHover?.(
             e.clientX,
@@ -476,7 +608,6 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
         }
 
         if (activePointerIdRef.current !== e.pointerId) return;
-
         e.preventDefault();
 
         const twist = (e as PointerEvent & { twist?: number }).twist ?? 0;
@@ -488,6 +619,29 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
           for (const sample of samples) {
             const p = getCanvasPoint(sample.clientX, sample.clientY, sample);
             eraseAt(p.x, p.y);
+          }
+          return;
+        }
+
+        if (settingsRef.current.tool === 'lasso') {
+          const p = getCanvasPoint(e.clientX, e.clientY, e);
+          if (dragStateRef.current) {
+            const dx = p.x - dragStateRef.current.lastX;
+            const dy = p.y - dragStateRef.current.lastY;
+            dragStateRef.current.lastX = p.x;
+            dragStateRef.current.lastY = p.y;
+            dragStateRef.current.totalDx += dx;
+            dragStateRef.current.totalDy += dy;
+            if (dx !== 0 || dy !== 0) {
+              strokesRef.current = strokesRef.current.map((s) =>
+                selectedIdsRef.current.has(s.id) ? translateStroke(s, dx, dy) : s
+              );
+              redrawCommitted();
+              scheduleActiveRender();
+            }
+          } else {
+            lassoPolygonRef.current.push({ x: p.x, y: p.y });
+            scheduleActiveRender();
           }
           return;
         }
@@ -504,10 +658,7 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
             appended = true;
           }
         }
-
-        if (appended) {
-          scheduleActiveRender();
-        }
+        if (appended) scheduleActiveRender();
       };
 
       const finishPointer = (e: PointerEvent, cancelled: boolean) => {
@@ -539,9 +690,36 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
           return;
         }
 
+        if (settingsRef.current.tool === 'lasso') {
+          if (dragStateRef.current) {
+            const { totalDx, totalDy } = dragStateRef.current;
+            dragStateRef.current = null;
+            if (Math.abs(totalDx) > 0.5 || Math.abs(totalDy) > 0.5) {
+              historyRef.current.push({
+                type: 'move-strokes',
+                ids: Array.from(selectedIdsRef.current),
+                dx: totalDx,
+                dy: totalDy,
+              });
+              syncHistoryUi();
+              settingsRef.current.onStrokesChange([...strokesRef.current]);
+            }
+            renderActiveOverlay();
+            return;
+          }
+
+          const polygon = lassoPolygonRef.current;
+          lassoPolygonRef.current = [];
+          const found = findStrokesInPolygon(strokesRef.current, polygon);
+          selectedIdsRef.current = new Set(found);
+          settingsRef.current.onSelectionChange?.(found.length);
+          renderActiveOverlay();
+          return;
+        }
+
         const completed = activeStrokeRef.current;
         activeStrokeRef.current = null;
-        clearActiveCanvas();
+        renderActiveOverlay();
 
         if (!completed || cancelled) return;
 
@@ -550,7 +728,6 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
         strokesRef.current = nextStrokes;
         historyRef.current.push({ type: 'add-stroke', stroke: completed });
 
-        // Fast incremental draw directly onto committed layer without full page repaint
         const committedCtx = committedCanvasRef.current?.getContext('2d');
         if (committedCtx) {
           committedCtx.setTransform(dprRef.current, 0, 0, dprRef.current, 0, 0);
@@ -585,20 +762,39 @@ export const StylusCanvas = React.forwardRef<StylusCanvasHandle, StylusCanvasPro
         if (telemetryRafRef.current !== null) window.cancelAnimationFrame(telemetryRafRef.current);
       };
     }, [
-      clearActiveCanvas,
       eraseAt,
       getCanvasPoint,
       pushTelemetryThrottled,
+      redrawCommitted,
+      renderActiveOverlay,
       scheduleActiveRender,
       setCapabilities,
       syncHistoryUi,
     ]);
 
     const touchAction = inputMode === 'pen-and-touch' ? 'none' : 'pan-x pan-y';
-    const cursor = inputMode === 'pan' ? 'grab' : tool === 'eraser' ? 'cell' : 'crosshair';
+    const cursor =
+      disabled
+        ? 'default'
+        : inputMode === 'pan'
+          ? 'grab'
+          : tool === 'eraser'
+            ? 'cell'
+            : tool === 'lasso'
+              ? 'crosshair'
+              : 'crosshair';
 
     return (
-      <div className="nx-page-frame" style={{ width, height }}>
+      <div
+        className={transparentPaper ? '' : 'nx-page-frame'}
+        style={{
+          width,
+          height,
+          position: transparentPaper ? 'absolute' : 'relative',
+          inset: transparentPaper ? 0 : undefined,
+          pointerEvents: disabled ? 'none' : 'auto',
+        }}
+      >
         <canvas ref={bgCanvasRef} className="nx-canvas-layer" aria-hidden="true" />
         <canvas ref={committedCanvasRef} className="nx-canvas-layer" aria-hidden="true" />
         <canvas

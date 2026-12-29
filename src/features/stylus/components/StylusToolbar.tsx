@@ -4,6 +4,7 @@ import {
   Feather,
   Hand,
   Highlighter,
+  Lasso,
   PenTool,
   Pencil,
   Redo2,
@@ -13,13 +14,17 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../../stores/useAppStore';
 import { useStylusStore } from '../../../stores/useStylusStore';
-import type { PageTemplate } from '../../../types/notebook';
+import { PAGE_TEMPLATE_META, type PageTemplate } from '../../../types/notebook';
 import { INK_COLORS, type StrokeTool } from '../engine/types';
 
 interface StylusToolbarProps {
   onUndo: () => void;
   onRedo: () => void;
   onClearPage: () => void;
+  selectedCount?: number;
+  onDeleteSelected?: () => void;
+  showTemplates?: boolean;
+  extraControls?: React.ReactNode;
 }
 
 const TOOL_ITEMS: Array<{ id: StrokeTool; label: string; icon: typeof Feather }> = [
@@ -28,16 +33,18 @@ const TOOL_ITEMS: Array<{ id: StrokeTool; label: string; icon: typeof Feather }>
   { id: 'pencil', label: 'Kurşun', icon: Pencil },
   { id: 'highlighter', label: 'Fosforlu', icon: Highlighter },
   { id: 'eraser', label: 'Silgi', icon: Eraser },
+  { id: 'lasso', label: 'Seç', icon: Lasso },
 ];
 
-const TEMPLATE_ITEMS: Array<{ id: PageTemplate; label: string }> = [
-  { id: 'blank', label: 'Boş' },
-  { id: 'ruled', label: 'Çizgili' },
-  { id: 'grid', label: 'Kareli' },
-  { id: 'dotted', label: 'Noktalı' },
-];
-
-export function StylusToolbar({ onUndo, onRedo, onClearPage }: StylusToolbarProps) {
+export function StylusToolbar({
+  onUndo,
+  onRedo,
+  onClearPage,
+  selectedCount = 0,
+  onDeleteSelected,
+  showTemplates = true,
+  extraControls,
+}: StylusToolbarProps) {
   const tool = useStylusStore((s) => s.tool);
   const color = useStylusStore((s) => s.color);
   const width = useStylusStore((s) => s.width);
@@ -61,9 +68,7 @@ export function StylusToolbar({ onUndo, onRedo, onClearPage }: StylusToolbarProp
   const isPanMode = inputMode === 'pan';
 
   const handleSelectTool = (nextTool: StrokeTool) => {
-    if (inputMode === 'pan') {
-      setInputMode('pencil-only');
-    }
+    if (inputMode === 'pan') setInputMode('pencil-only');
     setTool(nextTool);
   };
 
@@ -81,7 +86,6 @@ export function StylusToolbar({ onUndo, onRedo, onClearPage }: StylusToolbarProp
   return (
     <div className="nx-toolbar-wrap">
       <div className="nx-toolbar" role="toolbar" aria-label="Kalem ve çizim araçları">
-        {/* Drawing & Erasing Tools */}
         <div className="nx-toolbar-group">
           {TOOL_ITEMS.map(({ id, label, icon: Icon }) => (
             <button
@@ -93,7 +97,7 @@ export function StylusToolbar({ onUndo, onRedo, onClearPage }: StylusToolbarProp
               aria-label={label}
               aria-pressed={!isPanMode && tool === id}
             >
-              <Icon size={17} />
+              <Icon size={16} />
               <span>{label}</span>
             </button>
           ))}
@@ -105,14 +109,28 @@ export function StylusToolbar({ onUndo, onRedo, onClearPage }: StylusToolbarProp
             aria-label="Kaydır"
             aria-pressed={isPanMode}
           >
-            <Hand size={17} />
+            <Hand size={16} />
             <span>Kaydır</span>
           </button>
         </div>
 
+        {selectedCount > 0 && onDeleteSelected && (
+          <>
+            <div className="nx-toolbar-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="nx-btn nx-btn-danger"
+              style={{ height: 30, fontSize: 12, padding: '0 10px' }}
+              onClick={onDeleteSelected}
+            >
+              <Trash2 size={14} />
+              <span>Seçili {selectedCount} çizgiyi sil</span>
+            </button>
+          </>
+        )}
+
         <div className="nx-toolbar-divider" aria-hidden="true" />
 
-        {/* Color Swatches */}
         <div className="nx-toolbar-group" aria-label="Mürekkep renkleri">
           {INK_COLORS.map((swatch) => (
             <button
@@ -129,7 +147,7 @@ export function StylusToolbar({ onUndo, onRedo, onClearPage }: StylusToolbarProp
           ))}
         </div>
 
-        {tool !== 'eraser' && (
+        {tool !== 'eraser' && tool !== 'lasso' && (
           <>
             <div className="nx-toolbar-divider" aria-hidden="true" />
             <div className="nx-toolbar-popover">
@@ -165,7 +183,6 @@ export function StylusToolbar({ onUndo, onRedo, onClearPage }: StylusToolbarProp
 
         <div className="nx-toolbar-divider" aria-hidden="true" />
 
-        {/* Input Mode Toggle */}
         <button
           type="button"
           className={`nx-mode-pill ${inputMode === 'pencil-only' ? 'is-pencil' : ''}`}
@@ -176,54 +193,35 @@ export function StylusToolbar({ onUndo, onRedo, onClearPage }: StylusToolbarProp
           <span>{inputMode === 'pencil-only' ? 'Sadece Kalem' : inputMode === 'pan' ? 'Kaydırma' : 'Kalem + Parmak'}</span>
         </button>
 
-        {/* Page Template Selector */}
-        <select
-          aria-label="Sayfa şablonu"
-          value={pageTemplate}
-          onChange={(e) => setPageTemplate(e.target.value as PageTemplate)}
-          className="nx-mode-pill"
-          style={{ paddingRight: 8 }}
-        >
-          {TEMPLATE_ITEMS.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.label}
-            </option>
-          ))}
-        </select>
+        {showTemplates && (
+          <select
+            aria-label="Sayfa şablonu"
+            value={pageTemplate}
+            onChange={(e) => setPageTemplate(e.target.value as PageTemplate)}
+            className="nx-mode-pill"
+            style={{ paddingRight: 8 }}
+          >
+            {PAGE_TEMPLATE_META.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {extraControls}
 
         <div className="nx-toolbar-divider" aria-hidden="true" />
 
-        {/* History & Actions */}
         <div className="nx-toolbar-group">
-          <button
-            type="button"
-            className="nx-icon-btn"
-            onClick={onUndo}
-            disabled={!canUndo}
-            title="Geri Al"
-            aria-label="Geri Al"
-          >
-            <Undo2 size={17} />
+          <button type="button" className="nx-icon-btn" onClick={onUndo} disabled={!canUndo} title="Geri Al" aria-label="Geri Al">
+            <Undo2 size={16} />
           </button>
-          <button
-            type="button"
-            className="nx-icon-btn"
-            onClick={onRedo}
-            disabled={!canRedo}
-            title="İleri Al"
-            aria-label="İleri Al"
-          >
-            <Redo2 size={17} />
+          <button type="button" className="nx-icon-btn" onClick={onRedo} disabled={!canRedo} title="İleri Al" aria-label="İleri Al">
+            <Redo2 size={16} />
           </button>
-          <button
-            type="button"
-            className="nx-icon-btn"
-            onClick={handleClearClick}
-            disabled={strokeCount === 0}
-            title="Sayfayı Temizle"
-            aria-label="Sayfayı Temizle"
-          >
-            <Trash2 size={17} />
+          <button type="button" className="nx-icon-btn" onClick={handleClearClick} disabled={strokeCount === 0} title="Sayfayı Temizle" aria-label="Sayfayı Temizle">
+            <Trash2 size={16} />
           </button>
           <button
             type="button"
@@ -233,7 +231,7 @@ export function StylusToolbar({ onUndo, onRedo, onClearPage }: StylusToolbarProp
             aria-label="Stylus Tanılama"
             aria-pressed={showDiagnostics}
           >
-            <Activity size={17} />
+            <Activity size={16} />
           </button>
         </div>
       </div>

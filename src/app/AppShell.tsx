@@ -21,23 +21,22 @@ const NAV_ITEMS: Array<{
   id: NavSection;
   label: string;
   icon: typeof NotebookPen;
-  phaseBadge?: string;
 }> = [
-  { id: 'library', label: 'Library', icon: FolderKanban, phaseBadge: 'P3' },
+  { id: 'library', label: 'Library', icon: FolderKanban },
   { id: 'notes', label: 'Notes', icon: NotebookPen },
-  { id: 'pdf-center', label: 'PDF Center', icon: FileText, phaseBadge: 'P4' },
-  { id: 'dictionary', label: 'Dictionary', icon: BookOpen, phaseBadge: 'P6' },
-  { id: 'ai-assistant', label: 'AI Assistant', icon: Sparkles, phaseBadge: 'P7' },
+  { id: 'pdf-center', label: 'PDF Center', icon: FileText },
+  { id: 'dictionary', label: 'Dictionary', icon: BookOpen },
+  { id: 'ai-assistant', label: 'AI Assistant', icon: Sparkles },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 const SECTION_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
   library: { title: 'Library', subtitle: 'Defterler & klasörler' },
-  notes: { title: 'Notes', subtitle: 'Apple Pencil Prototip Sayfası' },
-  'pdf-center': { title: 'PDF Center', subtitle: 'PDF okuma & işaretleme' },
-  dictionary: { title: 'Dictionary', subtitle: 'Kişisel kelime arşivi' },
+  notes: { title: 'Notes', subtitle: 'Dijital Defter & Apple Pencil' },
+  'pdf-center': { title: 'PDF Center', subtitle: 'PDF okuma, işaretleme & Drive' },
+  dictionary: { title: 'Dictionary', subtitle: 'Kişisel kelime arşivi & tekrar' },
   'ai-assistant': { title: 'AI Assistant', subtitle: 'Yapay zekâ çalışma desteği' },
-  settings: { title: 'Settings', subtitle: 'Tema, kalem & veri yönetimi' },
+  settings: { title: 'Settings', subtitle: 'Tema, kalem, Drive & AI ayarları' },
 };
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -82,7 +81,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="nx-nav-list">
-          {NAV_ITEMS.map(({ id, label, icon: Icon, phaseBadge }) => (
+          {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
@@ -92,14 +91,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Icon size={18} />
               <span>{label}</span>
-              {phaseBadge && <span className="nx-nav-phase">{phaseBadge}</span>}
             </button>
           ))}
         </nav>
 
         <div className="nx-sidebar-footer">
           <span>{isOnline ? 'Çevrimiçi' : 'Çevrimdışı'}</span>
-          <span>v0.1 · P1/P2</span>
+          <span>v1.0 · P1–P8</span>
         </div>
       </aside>
 

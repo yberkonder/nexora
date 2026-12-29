@@ -1,8 +1,10 @@
+import { translateStroke } from './lasso';
 import type { Stroke } from './types';
 
 export type HistoryEntry =
   | { type: 'add-stroke'; stroke: Stroke }
   | { type: 'erase-strokes'; removed: Array<{ stroke: Stroke; index: number }> }
+  | { type: 'move-strokes'; ids: string[]; dx: number; dy: number }
   | { type: 'clear-page'; previous: Stroke[] };
 
 export class HistoryManager {
@@ -50,6 +52,13 @@ export class HistoryManager {
         return next;
       }
 
+      case 'move-strokes': {
+        const idSet = new Set(entry.ids);
+        return currentStrokes.map((s) =>
+          idSet.has(s.id) ? translateStroke(s, -entry.dx, -entry.dy) : s
+        );
+      }
+
       case 'clear-page':
         return [...entry.previous];
     }
@@ -68,6 +77,13 @@ export class HistoryManager {
       case 'erase-strokes': {
         const removedIds = new Set(entry.removed.map((item) => item.stroke.id));
         return currentStrokes.filter((s) => !removedIds.has(s.id));
+      }
+
+      case 'move-strokes': {
+        const idSet = new Set(entry.ids);
+        return currentStrokes.map((s) =>
+          idSet.has(s.id) ? translateStroke(s, entry.dx, entry.dy) : s
+        );
       }
 
       case 'clear-page':

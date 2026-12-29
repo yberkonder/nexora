@@ -9,6 +9,16 @@ export interface UserSettings {
   palmRejection: boolean;
   pageTemplate: PageTemplate;
   showDiagnostics: boolean;
+  /** Public OAuth Client ID for Google Drive Picker (never a secret key) */
+  googleClientId: string;
+  /** Public browser-restricted Google API Key for Picker API */
+  googlePickerApiKey: string;
+  /** User-configured secure backend/local OpenAI-compatible proxy URL */
+  aiProxyUrl: string;
+  /** Optional model identifier sent to the AI proxy */
+  aiModel: string;
+  /** Optional custom translation proxy URL */
+  translateProxyUrl: string;
 }
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
@@ -17,6 +27,11 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   palmRejection: true,
   pageTemplate: 'ruled',
   showDiagnostics: false,
+  googleClientId: '',
+  googlePickerApiKey: '',
+  aiProxyUrl: '',
+  aiModel: '',
+  translateProxyUrl: '',
 };
 
 const SETTINGS_KEY = 'user_preferences';

@@ -6,6 +6,12 @@ import { useAppStore } from '../stores/useAppStore';
 import { useStylusStore } from '../stores/useStylusStore';
 import { AppShell } from './AppShell';
 
+const WorkspaceView = lazy(() =>
+  import('../features/workspace/WorkspaceView').then((m) => ({ default: m.WorkspaceView }))
+);
+const KnowledgeHubView = lazy(() =>
+  import('../features/knowledge/KnowledgeHubView').then((m) => ({ default: m.KnowledgeHubView }))
+);
 const LibraryView = lazy(() =>
   import('../features/library/LibraryView').then((m) => ({ default: m.LibraryView }))
 );
@@ -114,6 +120,12 @@ export function App() {
 
   const renderSection = () => {
     switch (activeSection) {
+      case 'workspace':
+        return (
+          <Suspense fallback={<SectionLoading />}>
+            <WorkspaceView />
+          </Suspense>
+        );
       case 'library':
         return (
           <Suspense fallback={<SectionLoading />}>
@@ -126,6 +138,12 @@ export function App() {
         return (
           <Suspense fallback={<SectionLoading />}>
             <PdfCenterView />
+          </Suspense>
+        );
+      case 'knowledge':
+        return (
+          <Suspense fallback={<SectionLoading />}>
+            <KnowledgeHubView />
           </Suspense>
         );
       case 'dictionary':

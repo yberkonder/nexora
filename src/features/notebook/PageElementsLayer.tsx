@@ -1,14 +1,20 @@
 import React, { useRef, useState } from 'react';
-import { Trash2 } from 'lucide-react';
-import type { PageElement } from '../../types/notebook';
+import { FileText, Plus, Trash2 } from 'lucide-react';
+import type { ContentSourceRef, PageElement } from '../../types/notebook';
 
 interface PageElementsLayerProps {
   elements: PageElement[];
   interactive: boolean;
   onChange: (elements: PageElement[]) => void;
+  onOpenSource?: (ref: ContentSourceRef) => void;
 }
 
-export function PageElementsLayer({ elements, interactive, onChange }: PageElementsLayerProps) {
+export function PageElementsLayer({
+  elements,
+  interactive,
+  onChange,
+  onOpenSource,
+}: PageElementsLayerProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const dragRef = useRef<{
     id: string;
@@ -40,7 +46,12 @@ export function PageElementsLayer({ elements, interactive, onChange }: PageEleme
     onChange(
       elements.map((item) =>
         item.id === drag.id
-          ? { ...item, x: Math.max(0, drag.origX + dx), y: Math.max(0, drag.origY + dy), updatedAt: Date.now() }
+          ? {
+              ...item,
+              x: Math.max(0, drag.origX + dx),
+              y: Math.max(0, drag.origY + dy),
+              updatedAt: Date.now(),
+            }
           : item
       )
     );
@@ -75,8 +86,8 @@ export function PageElementsLayer({ elements, interactive, onChange }: PageEleme
               left: el.x,
               top: el.y,
               width: el.width,
-              height: el.height,
-              pointerEvents: interactive ? 'auto' : 'none',
+              minHeight: el.height,
+              pointerEvents: interactive || el.sourceRef ? 'auto' : 'none',
               border: isSelected ? '1.5px dashed var(--nx-accent)' : '1px solid transparent',
               borderRadius: 6,
               cursor: interactive ? 'move' : 'default',
@@ -126,11 +137,11 @@ export function PageElementsLayer({ elements, interactive, onChange }: PageEleme
                 placeholder="Metin yazın..."
                 style={{
                   width: '100%',
-                  height: '100%',
-                  border: 'none',
+                  height: el.height,
+                  border: '1px solid var(--nx-border)',
                   outline: 'none',
                   resize: interactive ? 'both' : 'none',
-                  background: 'rgba(255,255,255,0.72)',
+                  background: 'rgba(255,255,255,0.88)',
                   color: el.color,
                   fontSize: el.fontSize,
                   padding: '6px 8px',
@@ -144,12 +155,19 @@ export function PageElementsLayer({ elements, interactive, onChange }: PageEleme
                 src={el.dataUrl}
                 alt="Not görseli"
                 draggable={false}
-                style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: 6 }}
+                style={{
+                  width: '100%',
+                  height: el.height,
+                  objectFit: 'contain',
+                  borderRadius: 6,
+                  background: '#ffffff',
+                  border: '1px solid var(--nx-border)',
+                }}
               />
             )}
 
             {el.type === 'shape' && (
-              <svg width="100%" height="100%" viewBox={`0 0 ${el.width} ${el.height}`} fill="none">
+              <svg width="100%" height={el.height} viewBox={`0 0 ${el.width} ${el.height}`} fill="none">
                 {el.shapeKind === 'rect' && (
                   <rect
                     x={el.strokeWidth}
@@ -203,6 +221,208 @@ export function PageElementsLayer({ elements, interactive, onChange }: PageEleme
                   </>
                 )}
               </svg>
+            )}
+
+            {el.type === 'table' && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{
+                  background: 'var(--nx-bg-surface)',
+                  border: '1px solid var(--nx-border-strong)',
+                  borderRadius: 8,
+                  padding: 6,
+                  boxShadow: 'var(--nx-shadow-xs)',
+                }}
+              >
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                  <tbody>
+                    {el.rows.map((row, rIdx) => (
+                      <tr key={rIdx}>
+                        {row.map((cell, cIdx) => (
+                          <td
+                            key={cIdx}
+                            style={{
+                              border: '1px solid var(--nx-border)',
+                              padding: 0,
+                              background: rIdx === 0 ? 'var(--nx-bg-subtle)' : 'transparent',
+                            }}
+                          >
+                            <input
+                              value={cell}
+                              readOnly={!interactive}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const nextRows = el.rows.map((rr, ri) =>
+                                  ri === rIdx ? rr.map((cc, ci) => (ci === cIdx ? val : cc)) : rr
+                                );
+                                onChange(
+                                  elements.map((item) =>
+                                    item.id === el.id && item.type === 'table'
+                                      ? { ...item, rows: nextRows, updatedAt: Date.now() }
+                                      : item
+                                  )
+                                );
+                              }}
+                              style={{
+                                width: '100%',
+                                border: 'none',
+                                background: 'transparent',
+                                padding: '5px 6px',
+                                fontWeight: rIdx === 0 ? 600 : 400,
+                                fontSize: 12,
+                              }}
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {interactive && (
+                  <button
+                    type="button"
+                    className="nx-tool-btn"
+                    style={{ height: 24, fontSize: 11, marginTop: 4 }}
+                    onClick={() => {
+                      const colCount = el.rows[0]?.length ?? 2;
+                      const nextRows = [...el.rows, Array.from({ length: colCount }, () => '')];
+                      onChange(
+                        elements.map((item) =>
+                          item.id === el.id && item.type === 'table'
+                            ? { ...item, rows: nextRows, height: item.height + 30, updatedAt: Date.now() }
+                            : item
+                        )
+                      );
+                    }}
+                  >
+                    <Plus size={12} /> Satır Ekle
+                  </button>
+                )}
+              </div>
+            )}
+
+            {el.type === 'formula' && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{
+                  background: 'var(--nx-bg-surface)',
+                  border: '1px solid var(--nx-accent)',
+                  borderLeft: '4px solid var(--nx-accent)',
+                  borderRadius: 8,
+                  padding: 8,
+                  boxShadow: 'var(--nx-shadow-xs)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--nx-accent-text)', letterSpacing: '0.05em' }}>
+                  FORMÜL / ÖLÇÜM NOTU
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    value={el.expression}
+                    readOnly={!interactive}
+                    placeholder="Örn: Vc = (π · D · n) / 1000"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      onChange(
+                        elements.map((item) =>
+                          item.id === el.id && item.type === 'formula'
+                            ? { ...item, expression: val, updatedAt: Date.now() }
+                            : item
+                        )
+                      );
+                    }}
+                    style={{
+                      flex: 1,
+                      fontFamily: 'var(--nx-font-mono)',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      border: '1px solid var(--nx-border)',
+                      borderRadius: 5,
+                      padding: '4px 6px',
+                      background: 'var(--nx-bg-subtle)',
+                    }}
+                  />
+                  <input
+                    value={el.unit ?? ''}
+                    readOnly={!interactive}
+                    placeholder="Birim"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      onChange(
+                        elements.map((item) =>
+                          item.id === el.id && item.type === 'formula'
+                            ? { ...item, unit: val, updatedAt: Date.now() }
+                            : item
+                        )
+                      );
+                    }}
+                    style={{
+                      width: 64,
+                      fontFamily: 'var(--nx-font-mono)',
+                      fontSize: 12,
+                      border: '1px solid var(--nx-border)',
+                      borderRadius: 5,
+                      padding: '4px 6px',
+                      background: 'var(--nx-bg-subtle)',
+                    }}
+                  />
+                </div>
+                <input
+                  value={el.note}
+                  readOnly={!interactive}
+                  placeholder="Açıklama / tolerans / parametre notu..."
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    onChange(
+                      elements.map((item) =>
+                        item.id === el.id && item.type === 'formula'
+                          ? { ...item, note: val, updatedAt: Date.now() }
+                          : item
+                      )
+                    );
+                  }}
+                  style={{
+                    fontSize: 12,
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--nx-text-secondary)',
+                    padding: '2px 0',
+                  }}
+                />
+              </div>
+            )}
+
+            {/* Clickable Source Attribution Link */}
+            {el.sourceRef && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenSource?.(el.sourceRef!);
+                }}
+                className="nx-badge nx-badge-accent"
+                style={{
+                  marginTop: 4,
+                  height: 22,
+                  fontSize: 10.5,
+                  cursor: onOpenSource ? 'pointer' : 'default',
+                  maxWidth: '100%',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+                title={`Kaynağa git: ${el.sourceRef.sourceTitle}${el.sourceRef.sourcePage ? ` s.${el.sourceRef.sourcePage}` : ''}`}
+              >
+                <FileText size={11} />
+                <span>
+                  {el.sourceRef.sourceTitle}
+                  {el.sourceRef.sourcePage ? ` · s.${el.sourceRef.sourcePage}` : ''}
+                </span>
+              </button>
             )}
           </div>
         );

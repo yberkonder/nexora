@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Stroke } from '../../features/stylus/engine/types';
 import type { DictionaryEntry, TranslationCacheRecord } from '../../types/dictionary';
+import type { DocumentTagRecord, KnowledgeLink } from '../../types/knowledge';
 import type {
   NotebookFolder,
   NotebookPageMeta,
@@ -8,6 +9,7 @@ import type {
   PageElement,
 } from '../../types/notebook';
 import type { PdfPageAnnotation, PdfRecord } from '../../types/pdf';
+import type { WorkspacePreset } from '../../types/workspace';
 
 export interface NexoraDbSchema extends DBSchema {
   folders: {
@@ -53,6 +55,19 @@ export interface NexoraDbSchema extends DBSchema {
     key: string;
     value: TranslationCacheRecord;
   };
+  workspaces: {
+    key: string;
+    value: WorkspacePreset;
+  };
+  knowledgeLinks: {
+    key: string;
+    value: KnowledgeLink;
+    indexes: { bySourceId: string; byTargetId: string };
+  };
+  docTags: {
+    key: string;
+    value: DocumentTagRecord;
+  };
   settings: {
     key: string;
     value: { key: string; value: unknown; updatedAt: number };
@@ -60,7 +75,7 @@ export interface NexoraDbSchema extends DBSchema {
 }
 
 const DB_NAME = 'nexora-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let dbPromise: Promise<IDBPDatabase<NexoraDbSchema>> | null = null;
 
@@ -117,6 +132,17 @@ export function getDb(): Promise<IDBPDatabase<NexoraDbSchema>> {
         if (!db.objectStoreNames.contains('translationCache')) {
           db.createObjectStore('translationCache', { keyPath: 'key' });
         }
+        if (!db.objectStoreNames.contains('workspaces')) {
+          db.createObjectStore('workspaces', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('knowledgeLinks')) {
+          const store = db.createObjectStore('knowledgeLinks', { keyPath: 'id' });
+          store.createIndex('bySourceId', 'sourceId');
+          store.createIndex('byTargetId', 'targetId');
+        }
+        if (!db.objectStoreNames.contains('docTags')) {
+          db.createObjectStore('docTags', { keyPath: 'docKey' });
+        }
         if (!db.objectStoreNames.contains('settings')) {
           db.createObjectStore('settings', { keyPath: 'key' });
         }
@@ -126,9 +152,6 @@ export function getDb(): Promise<IDBPDatabase<NexoraDbSchema>> {
   return dbPromise;
 }
 
-/**
- * Resets cached database handle (primarily for isolated unit tests).
- */
 export async function resetDbConnection(): Promise<void> {
   if (dbPromise) {
     const db = await dbPromise;

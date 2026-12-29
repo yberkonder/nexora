@@ -166,6 +166,21 @@ c:\AI\Gemini\NEXORA\
   - [x] 11/11 Vitest test dosyası (29/29 test), `tsc -b --noEmit`, `eslint .` ve `/nexora/` production build doğrulaması
   - [ ] **Gerçek iPad Air 4 + Apple Pencil 2 Safari saha testi ve canlı Google Drive/AI proxy doğrulaması (kullanıcı onayı bekleniyor)**
 
+### Genişletme Özeti (P0 → P1 → P2 → P3)
+- [x] **P0 — Multi-Document Workspace & Drag & Drop**
+  - [x] Bölünmüş ekran (`WorkspaceView`, `WorkspacePane`, pointer ile sürüklenebilir ayırıcı, bağımsız sekme/sayfa/yakınlaştırma durumu)
+  - [x] Aynı anda iki PDF, PDF + Notebook veya iki farklı Notebook açabilme (ikiden fazla panel destekleyecek `panes[]` dizisi)
+  - [x] Kaydedilebilir çalışma alanı ön ayarları (`workspaceRepository` — CNC, Teknik Dokümantasyon vb.) ve otomatik son oturum kurtarma
+  - [x] Belgeler arası Drag & Drop (`application/x-nexora-transfer`) + iPadOS dokunmatik alternatif (`Aktar` / `Yapıştır`) + tıklanabilir kaynak bağlantısı (`ContentSourceRef` — dosya adı, sayfa, Drive ID, tarih)
+  - [x] Mühendislik öğeleri: düzenlenebilir tablo (`table`) ve formül/ölçüm kartı (`formula`)
+- [x] **P1 — Knowledge Hub & Smart Search**
+  - [x] Belge ve not bağlantıları, konu/etiket yönetimi, merkezi akıllı arama (PDF, defter, tablo, formül, not, etiket) ve SVG Knowledge Graph önizleme
+- [x] **P2 — Kaynak Gösterimli AI Document Assistant**
+  - [x] Çoklu PDF / defter analizi, karşılaştırma, ortak nokta, çelişki/eksik tespiti ve zorunlu `[Kaynak: <Belge>, s.<N>]` atıf kuralı (`documentAssistant.ts`)
+- [x] **P3 — Altyapı Hazırlığı**
+  - [x] `AudioNoteSession` ve `AudioTranscriptionProvider` arayüzleri (`src/types/audio.ts`, `src/services/audio/index.ts`)
+  - [x] *Not:* Ürün kapsamı kararı gereği Smart Translate yalnızca belge okuma/anlama yardımcısı olarak tutulur.
+
 ---
 
 ## 4. Stylus Capability Layer Mimarisi

@@ -2,9 +2,11 @@ import React from 'react';
 import {
   Activity,
   BookOpen,
+  Columns2,
   FileText,
   FolderKanban,
   Moon,
+  Network,
   NotebookPen,
   PanelLeft,
   Settings,
@@ -22,20 +24,24 @@ const NAV_ITEMS: Array<{
   label: string;
   icon: typeof NotebookPen;
 }> = [
+  { id: 'workspace', label: 'Workspace', icon: Columns2 },
   { id: 'library', label: 'Library', icon: FolderKanban },
   { id: 'notes', label: 'Notes', icon: NotebookPen },
   { id: 'pdf-center', label: 'PDF Center', icon: FileText },
+  { id: 'knowledge', label: 'Knowledge', icon: Network },
   { id: 'dictionary', label: 'Dictionary', icon: BookOpen },
   { id: 'ai-assistant', label: 'AI Assistant', icon: Sparkles },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 const SECTION_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
+  workspace: { title: 'Workspace', subtitle: 'Çoklu belge & bölünmüş ekran' },
   library: { title: 'Library', subtitle: 'Defterler & klasörler' },
   notes: { title: 'Notes', subtitle: 'Dijital Defter & Apple Pencil' },
   'pdf-center': { title: 'PDF Center', subtitle: 'PDF okuma, işaretleme & Drive' },
-  dictionary: { title: 'Dictionary', subtitle: 'Kişisel kelime arşivi & tekrar' },
-  'ai-assistant': { title: 'AI Assistant', subtitle: 'Yapay zekâ çalışma desteği' },
+  knowledge: { title: 'Knowledge Hub', subtitle: 'Arama, etiketler & bağlantılar' },
+  dictionary: { title: 'Dictionary', subtitle: 'Yardımcı kelime arşivi' },
+  'ai-assistant': { title: 'AI Assistant', subtitle: 'Kaynak gösterimli belge analizi' },
   settings: { title: 'Settings', subtitle: 'Tema, kalem, Drive & AI ayarları' },
 };
 

@@ -60,6 +60,15 @@ export interface NotebookPageMeta {
   updatedAt: number;
 }
 
+export interface ContentSourceRef {
+  sourceType: 'pdf' | 'notebook';
+  sourceId: string;
+  sourceTitle: string;
+  sourcePage?: number;
+  driveFileId?: string;
+  copiedAt: number;
+}
+
 export type ShapeKind = 'rect' | 'ellipse' | 'line' | 'arrow';
 
 export type PageElement =
@@ -74,6 +83,7 @@ export type PageElement =
       content: string;
       color: string;
       fontSize: number;
+      sourceRef?: ContentSourceRef;
       createdAt: number;
       updatedAt: number;
     }
@@ -86,6 +96,7 @@ export type PageElement =
       width: number;
       height: number;
       dataUrl: string;
+      sourceRef?: ContentSourceRef;
       createdAt: number;
       updatedAt: number;
     }
@@ -100,6 +111,35 @@ export type PageElement =
       height: number;
       color: string;
       strokeWidth: number;
+      sourceRef?: ContentSourceRef;
+      createdAt: number;
+      updatedAt: number;
+    }
+  | {
+      id: string;
+      pageId: string;
+      type: 'table';
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      rows: string[][];
+      sourceRef?: ContentSourceRef;
+      createdAt: number;
+      updatedAt: number;
+    }
+  | {
+      id: string;
+      pageId: string;
+      type: 'formula';
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      expression: string;
+      note: string;
+      unit?: string;
+      sourceRef?: ContentSourceRef;
       createdAt: number;
       updatedAt: number;
     };

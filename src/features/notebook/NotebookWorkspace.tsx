@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  ClipboardPaste,
   Copy,
   Download,
   Image as ImageIcon,
@@ -9,6 +10,8 @@ import {
   MousePointerClick,
   Plus,
   Shapes,
+  Sigma,
+  Table2,
   Trash2,
   Type,
 } from 'lucide-react';
@@ -28,9 +31,11 @@ import { loadPageStrokes } from '../../services/storage/strokeRepository';
 import { useAppStore } from '../../stores/useAppStore';
 import { useNotebookStore } from '../../stores/useNotebookStore';
 import { useStylusStore } from '../../stores/useStylusStore';
+import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import {
   DEFAULT_PAGE_HEIGHT,
   DEFAULT_PAGE_WIDTH,
+  type ContentSourceRef,
   type NotebookPageMeta,
   type NotebookRecord,
   type PageElement,
@@ -41,15 +46,35 @@ import { StylusDiagnosticsPanel } from '../stylus/components/StylusDiagnosticsPa
 import { StylusToolbar } from '../stylus/components/StylusToolbar';
 import { StylusCanvas, type StylusCanvasHandle } from '../stylus/engine/StylusCanvas';
 import type { Stroke } from '../stylus/engine/types';
+import {
+  createElementFromTransfer,
+  NEXORA_TRANSFER_MIME,
+  parseTransferPayload,
+} from '../workspace/transfer';
 import { exportNotebookToPdf } from './exportNotebookPdf';
 import { PageElementsLayer } from './PageElementsLayer';
 
-export function NotebookWorkspace() {
+interface NotebookWorkspaceProps {
+  notebookId?: string;
+  initialPageId?: string;
+  compact?: boolean;
+  onOpenSource?: (ref: ContentSourceRef) => void;
+  onPageChange?: (pageId: string, pageNumber: number) => void;
+}
+
+export function NotebookWorkspace({
+  notebookId: propNotebookId,
+  initialPageId: propPageId,
+  compact = false,
+  onOpenSource,
+  onPageChange,
+}: NotebookWorkspaceProps = {}) {
   const canvasRef = useRef<StylusCanvasHandle | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   const [notebook, setNotebook] = useState<NotebookRecord | null>(null);
   const [pages, setPages] = useState<NotebookPageMeta[]>([]);
+  const [localPageId, setLocalPageId] = useState<string | null>(propPageId ?? null);
   const [initialStrokes, setInitialStrokes] = useState<Stroke[]>([]);
   const [elements, setElements] = useState<PageElement[]>([]);
   const [editElementsMode, setEditElementsMode] = useState(false);
@@ -57,19 +82,29 @@ export function NotebookWorkspace() {
   const [selectedCount, setSelectedCount] = useState(0);
   const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const activeNotebookId = useNotebookStore((s) => s.activeNotebookId);
-  const activePageId = useNotebookStore((s) => s.activePageId);
+  const storeNotebookId = useNotebookStore((s) => s.activeNotebookId);
+  const storePageId = useNotebookStore((s) => s.activePageId);
   const setActiveNotebook = useNotebookStore((s) => s.setActiveNotebook);
-  const setActivePageId = useNotebookStore((s) => s.setActivePageId);
+  const setStorePageId = useNotebookStore((s) => s.setActivePageId);
+
+  const targetNotebookId = propNotebookId ?? storeNotebookId;
+  const activePageId = propNotebookId
+    ? (localPageId ?? propPageId ?? pages[0]?.id ?? storePageId)
+    : storePageId;
 
   const pageTemplate = useAppStore((s) => s.pageTemplate);
   const setPageTemplate = useAppStore((s) => s.setPageTemplate);
   const activeColor = useStylusStore((s) => s.color);
+  const pendingTransfer = useWorkspaceStore((s) => s.pendingTransfer);
+  const setPendingTransfer = useWorkspaceStore((s) => s.setPendingTransfer);
+  const navigateToSource = useWorkspaceStore((s) => s.navigateToSource);
+  const setActiveSection = useAppStore((s) => s.setActiveSection);
+
   const { scheduleSave, flush } = useAutoSave(activePageId);
 
-  // Hydrate active notebook and pages
   useEffect(() => {
     let active = true;
     (async () => {
@@ -80,10 +115,10 @@ export function NotebookWorkspace() {
         let targetNotebook = result.notebook;
         let targetPages = result.pages;
 
-        if (activeNotebookId && activeNotebookId !== targetNotebook.id) {
-          const pagesForSelected = await listNotebookPages(activeNotebookId);
+        if (targetNotebookId && targetNotebookId !== targetNotebook.id) {
+          const pagesForSelected = await listNotebookPages(targetNotebookId);
           if (pagesForSelected.length > 0) {
-            targetNotebook = { ...targetNotebook, id: activeNotebookId };
+            targetNotebook = { ...targetNotebook, id: targetNotebookId };
             targetPages = pagesForSelected;
           }
         }
@@ -91,9 +126,14 @@ export function NotebookWorkspace() {
         if (!active) return;
         setNotebook(targetNotebook);
         setPages(targetPages);
-        const validPage = targetPages.find((p) => p.id === activePageId) ?? targetPages[0];
+        const validPage =
+          targetPages.find((p) => p.id === (propPageId ?? activePageId)) ?? targetPages[0];
         if (validPage) {
-          setActiveNotebook(targetNotebook.id, validPage.id);
+          if (propNotebookId) {
+            setLocalPageId(validPage.id);
+          } else {
+            setActiveNotebook(targetNotebook.id, validPage.id);
+          }
           setPageTemplate(validPage.template);
         }
       } catch (err) {
@@ -104,10 +144,10 @@ export function NotebookWorkspace() {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeNotebookId]);
+  }, [targetNotebookId]);
 
-  // Load strokes + elements whenever activePageId changes
   useEffect(() => {
+    if (!activePageId) return;
     let active = true;
     Promise.all([loadPageStrokes(activePageId), loadPageElements(activePageId)])
       .then(([loadedStrokes, loadedElements]) => {
@@ -123,14 +163,19 @@ export function NotebookWorkspace() {
     };
   }, [activePageId]);
 
-  // Persist template change onto current page metadata
   const currentPage = pages.find((p) => p.id === activePageId) ?? null;
+  const effectiveTemplate = propNotebookId ? (currentPage?.template ?? 'ruled') : pageTemplate;
+
   useEffect(() => {
-    if (!currentPage || currentPage.template === pageTemplate) return;
-    const updated: NotebookPageMeta = { ...currentPage, template: pageTemplate, updatedAt: Date.now() };
+    if (propNotebookId || !currentPage || currentPage.template === pageTemplate) return;
+    const updated: NotebookPageMeta = {
+      ...currentPage,
+      template: pageTemplate,
+      updatedAt: Date.now(),
+    };
     setPages((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
     void updatePageMeta(updated).catch(() => undefined);
-  }, [pageTemplate, currentPage]);
+  }, [propNotebookId, pageTemplate, currentPage]);
 
   const handleStrokesChange = useCallback(
     (strokes: Stroke[]) => {
@@ -139,26 +184,48 @@ export function NotebookWorkspace() {
     [scheduleSave]
   );
 
-  const handleElementsChange = (next: PageElement[]) => {
-    setElements(next);
-    void savePageElements(activePageId, next).catch(() => undefined);
-  };
+  const handleElementsChange = useCallback(
+    (next: PageElement[]) => {
+      setElements(next);
+      void savePageElements(activePageId, next).catch(() => undefined);
+    },
+    [activePageId]
+  );
+
+  const handleOpenSource = useCallback(
+    (ref: ContentSourceRef) => {
+      if (onOpenSource) {
+        onOpenSource(ref);
+      } else {
+        navigateToSource(ref);
+        setActiveSection('workspace');
+      }
+    },
+    [onOpenSource, navigateToSource, setActiveSection]
+  );
 
   const handleSwitchPage = async (nextPageId: string) => {
     if (nextPageId === activePageId) return;
     await flush();
-    const target = pages.find((p) => p.id === nextPageId);
-    setActivePageId(nextPageId);
-    if (target) setPageTemplate(target.template);
+    const targetIdx = pages.findIndex((p) => p.id === nextPageId);
+    const target = pages[targetIdx];
+    if (propNotebookId) {
+      setLocalPageId(nextPageId);
+    } else {
+      setStorePageId(nextPageId);
+      if (target) setPageTemplate(target.template);
+    }
+    onPageChange?.(nextPageId, Math.max(1, targetIdx + 1));
   };
 
   const handleAddPage = async () => {
     if (!notebook) return;
     await flush();
-    const { page } = await addNotebookPage(notebook.id, pageTemplate, activePageId);
+    const { page } = await addNotebookPage(notebook.id, effectiveTemplate, activePageId);
     const updatedPages = await listNotebookPages(notebook.id);
     setPages(updatedPages);
-    setActivePageId(page.id);
+    if (propNotebookId) setLocalPageId(page.id);
+    else setStorePageId(page.id);
   };
 
   const handleDuplicatePage = async (pageId: string) => {
@@ -167,7 +234,8 @@ export function NotebookWorkspace() {
     const { page } = await duplicateNotebookPage(notebook.id, pageId);
     const updatedPages = await listNotebookPages(notebook.id);
     setPages(updatedPages);
-    setActivePageId(page.id);
+    if (propNotebookId) setLocalPageId(page.id);
+    else setStorePageId(page.id);
   };
 
   const handleDeletePage = async (pageId: string) => {
@@ -177,8 +245,11 @@ export function NotebookWorkspace() {
     const updatedPages = await listNotebookPages(notebook.id);
     setPages(updatedPages);
     if (activePageId === pageId && updatedPages[0]) {
-      setActivePageId(updatedPages[0].id);
-      setPageTemplate(updatedPages[0].template);
+      if (propNotebookId) setLocalPageId(updatedPages[0].id);
+      else {
+        setStorePageId(updatedPages[0].id);
+        setPageTemplate(updatedPages[0].template);
+      }
     }
   };
 
@@ -204,11 +275,11 @@ export function NotebookWorkspace() {
       type: 'text',
       x: 80,
       y: 120 + (elements.length % 5) * 30,
-      width: 260,
+      width: 280,
       height: 84,
       content: '',
       color: activeColor,
-      fontSize: 18,
+      fontSize: 16,
       createdAt: now,
       updatedAt: now,
     };
@@ -237,6 +308,104 @@ export function NotebookWorkspace() {
     setShapeMenuOpen(false);
   };
 
+  const addTable = () => {
+    const now = Date.now();
+    const el: PageElement = {
+      id: createId('el'),
+      pageId: activePageId,
+      type: 'table',
+      x: 60,
+      y: 140 + (elements.length % 4) * 32,
+      width: 420,
+      height: 120,
+      rows: [
+        ['Parametre', 'Değer', 'Birim'],
+        ['Örn. Çap (D)', '', 'mm'],
+        ['Devir (n)', '', 'dev/dk'],
+      ],
+      createdAt: now,
+      updatedAt: now,
+    };
+    handleElementsChange([...elements, el]);
+    setEditElementsMode(true);
+  };
+
+  const addFormula = () => {
+    const now = Date.now();
+    const el: PageElement = {
+      id: createId('el'),
+      pageId: activePageId,
+      type: 'formula',
+      x: 60,
+      y: 160 + (elements.length % 4) * 32,
+      width: 340,
+      height: 98,
+      expression: 'Vc = (π · D · n) / 1000',
+      note: 'Kesme hızı hesabı',
+      unit: 'm/dk',
+      createdAt: now,
+      updatedAt: now,
+    };
+    handleElementsChange([...elements, el]);
+    setEditElementsMode(true);
+  };
+
+  const handlePasteTransfer = () => {
+    if (!pendingTransfer) return;
+    const newEl = createElementFromTransfer(
+      pendingTransfer,
+      activePageId,
+      64,
+      96 + (elements.length % 6) * 28,
+      activeColor
+    );
+    handleElementsChange([...elements, newEl]);
+    setPendingTransfer(null);
+    setEditElementsMode(true);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragOver(false);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const dropX = Math.max(20, e.clientX - rect.left);
+    const dropY = Math.max(20, e.clientY - rect.top);
+
+    const nexoraRaw = e.dataTransfer.getData(NEXORA_TRANSFER_MIME);
+    if (nexoraRaw) {
+      const payload = parseTransferPayload(nexoraRaw);
+      if (payload) {
+        const el = createElementFromTransfer(payload, activePageId, dropX, dropY, activeColor);
+        handleElementsChange([...elements, el]);
+        setEditElementsMode(true);
+        return;
+      }
+    }
+
+    const plainText = e.dataTransfer.getData('text/plain');
+    if (plainText?.trim()) {
+      const now = Date.now();
+      handleElementsChange([
+        ...elements,
+        {
+          id: createId('el'),
+          pageId: activePageId,
+          type: 'text',
+          x: dropX,
+          y: dropY,
+          width: 300,
+          height: 96,
+          content: plainText.trim(),
+          color: activeColor,
+          fontSize: 15,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ]);
+      setEditElementsMode(true);
+    }
+  };
+
   const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -244,19 +413,21 @@ export function NotebookWorkspace() {
     reader.onload = () => {
       if (typeof reader.result !== 'string') return;
       const now = Date.now();
-      const el: PageElement = {
-        id: createId('el'),
-        pageId: activePageId,
-        type: 'image',
-        x: 90,
-        y: 140,
-        width: 280,
-        height: 220,
-        dataUrl: reader.result,
-        createdAt: now,
-        updatedAt: now,
-      };
-      handleElementsChange([...elements, el]);
+      handleElementsChange([
+        ...elements,
+        {
+          id: createId('el'),
+          pageId: activePageId,
+          type: 'image',
+          x: 90,
+          y: 140,
+          width: 280,
+          height: 220,
+          dataUrl: reader.result,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ]);
       setEditElementsMode(true);
     };
     reader.readAsDataURL(file);
@@ -280,15 +451,20 @@ export function NotebookWorkspace() {
 
   const extraControls = (
     <div className="nx-toolbar-group" style={{ position: 'relative' }}>
-      <button type="button" className="nx-icon-btn" onClick={addTextBox} title="Metin kutusu ekle" aria-label="Metin kutusu ekle">
+      <button type="button" className="nx-icon-btn" onClick={addTextBox} title="Metin kutusu ekle">
         <Type size={16} />
+      </button>
+      <button type="button" className="nx-icon-btn" onClick={addTable} title="Tablo ekle">
+        <Table2 size={16} />
+      </button>
+      <button type="button" className="nx-icon-btn" onClick={addFormula} title="Formül / Ölçüm notu ekle">
+        <Sigma size={16} />
       </button>
       <button
         type="button"
         className={`nx-icon-btn ${shapeMenuOpen ? 'is-active' : ''}`}
         onClick={() => setShapeMenuOpen((v) => !v)}
         title="Şekil / ok ekle"
-        aria-label="Şekil veya ok ekle"
       >
         <Shapes size={16} />
       </button>
@@ -317,7 +493,6 @@ export function NotebookWorkspace() {
         className="nx-icon-btn"
         onClick={() => imageInputRef.current?.click()}
         title="Görsel ekle"
-        aria-label="Görsel ekle"
       >
         <ImageIcon size={16} />
       </button>
@@ -332,8 +507,7 @@ export function NotebookWorkspace() {
         type="button"
         className={`nx-icon-btn ${editElementsMode ? 'is-active' : ''}`}
         onClick={() => setEditElementsMode((v) => !v)}
-        title={editElementsMode ? 'Kalem çizimine dön' : 'Metin/şekil/görsel düzenle'}
-        aria-label="Öğe düzenleme modu"
+        title={editElementsMode ? 'Kalem çizimine dön' : 'Öğe düzenle'}
       >
         <MousePointerClick size={16} />
       </button>
@@ -341,8 +515,7 @@ export function NotebookWorkspace() {
         type="button"
         className={`nx-icon-btn ${showPageStrip ? 'is-active' : ''}`}
         onClick={() => setShowPageStrip((v) => !v)}
-        title="Sayfaları göster"
-        aria-label="Sayfa yöneticisi"
+        title="Sayfalar"
       >
         <Layers size={16} />
       </button>
@@ -352,10 +525,20 @@ export function NotebookWorkspace() {
         onClick={handleExportPdf}
         disabled={exporting}
         title="PDF olarak dışa aktar"
-        aria-label="PDF olarak dışa aktar"
       >
         <Download size={16} />
       </button>
+      {pendingTransfer && (
+        <button
+          type="button"
+          className="nx-btn nx-btn-primary"
+          style={{ height: 30, fontSize: 11.5, padding: '0 9px' }}
+          onClick={handlePasteTransfer}
+        >
+          <ClipboardPaste size={13} />
+          <span>Yapıştır</span>
+        </button>
+      )}
     </div>
   );
 
@@ -367,6 +550,7 @@ export function NotebookWorkspace() {
         onClearPage={() => canvasRef.current?.clearPage()}
         selectedCount={selectedCount}
         onDeleteSelected={() => canvasRef.current?.deleteSelected()}
+        showTemplates={!propNotebookId}
         extraControls={extraControls}
       />
 
@@ -376,7 +560,7 @@ export function NotebookWorkspace() {
             display: 'flex',
             alignItems: 'center',
             gap: 8,
-            padding: '8px 16px',
+            padding: '8px 12px',
             overflowX: 'auto',
             borderBottom: '1px solid var(--nx-border)',
             background: 'var(--nx-bg-surface)',
@@ -385,7 +569,7 @@ export function NotebookWorkspace() {
           {pages.map((p, idx) => (
             <div
               key={p.id}
-              className={`nx-card`}
+              className="nx-card"
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -403,16 +587,16 @@ export function NotebookWorkspace() {
               >
                 {idx + 1}. {p.title}
               </button>
-              <button type="button" className="nx-icon-btn" style={{ width: 22, height: 22 }} onClick={() => void handleMovePage(idx, -1)} disabled={idx === 0} title="Sola taşı">
+              <button type="button" className="nx-icon-btn" style={{ width: 22, height: 22 }} onClick={() => void handleMovePage(idx, -1)} disabled={idx === 0}>
                 <ArrowLeft size={12} />
               </button>
-              <button type="button" className="nx-icon-btn" style={{ width: 22, height: 22 }} onClick={() => void handleMovePage(idx, 1)} disabled={idx === pages.length - 1} title="Sağa taşı">
+              <button type="button" className="nx-icon-btn" style={{ width: 22, height: 22 }} onClick={() => void handleMovePage(idx, 1)} disabled={idx === pages.length - 1}>
                 <ArrowRight size={12} />
               </button>
-              <button type="button" className="nx-icon-btn" style={{ width: 22, height: 22 }} onClick={() => void handleDuplicatePage(p.id)} title="Çoğalt">
+              <button type="button" className="nx-icon-btn" style={{ width: 22, height: 22 }} onClick={() => void handleDuplicatePage(p.id)}>
                 <Copy size={12} />
               </button>
-              <button type="button" className="nx-icon-btn" style={{ width: 22, height: 22 }} onClick={() => void handleDeletePage(p.id)} disabled={pages.length <= 1} title="Sil">
+              <button type="button" className="nx-icon-btn" style={{ width: 22, height: 22 }} onClick={() => void handleDeletePage(p.id)} disabled={pages.length <= 1}>
                 <Trash2 size={12} />
               </button>
             </div>
@@ -424,7 +608,7 @@ export function NotebookWorkspace() {
             onClick={() => void handleAddPage()}
           >
             <Plus size={14} />
-            <span>Yeni Sayfa</span>
+            <span>Sayfa</span>
           </button>
         </div>
       )}
@@ -432,20 +616,19 @@ export function NotebookWorkspace() {
       {error && (
         <div
           style={{
-            margin: '0 16px 8px',
+            margin: '0 12px 6px',
             padding: '8px 12px',
             borderRadius: 10,
             background: 'var(--nx-danger-soft)',
             color: 'var(--nx-danger)',
             fontSize: 12.5,
           }}
-          role="alert"
         >
           {error}
         </div>
       )}
 
-      {pages.length > 0 && (
+      {!compact && pages.length > 0 && (
         <div
           style={{
             display: 'flex',
@@ -469,14 +652,26 @@ export function NotebookWorkspace() {
         </div>
       )}
 
-      <div className="nx-stage">
+      <div
+        className="nx-stage"
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={handleDrop}
+        style={{
+          outline: dragOver ? '2.5px dashed var(--nx-accent)' : 'none',
+          outlineOffset: -6,
+        }}
+      >
         <div style={{ position: 'relative', width: DEFAULT_PAGE_WIDTH, height: DEFAULT_PAGE_HEIGHT }}>
           <StylusCanvas
             ref={canvasRef}
             pageId={activePageId}
             width={DEFAULT_PAGE_WIDTH}
             height={DEFAULT_PAGE_HEIGHT}
-            template={pageTemplate}
+            template={effectiveTemplate}
             initialStrokes={initialStrokes}
             onStrokesChange={handleStrokesChange}
             onSelectionChange={setSelectedCount}
@@ -486,11 +681,12 @@ export function NotebookWorkspace() {
             elements={elements}
             interactive={editElementsMode}
             onChange={handleElementsChange}
+            onOpenSource={handleOpenSource}
           />
         </div>
       </div>
 
-      <StylusDiagnosticsPanel />
+      {!compact && <StylusDiagnosticsPanel />}
     </div>
   );
 }

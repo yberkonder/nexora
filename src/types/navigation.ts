@@ -1,7 +1,9 @@
 export type NavSection =
+  | 'workspace'
   | 'library'
   | 'notes'
   | 'pdf-center'
+  | 'knowledge'
   | 'dictionary'
   | 'ai-assistant'
   | 'settings';

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
+  Camera,
   ChevronLeft,
   ChevronRight,
   CloudUpload,
@@ -10,6 +11,7 @@ import {
   RotateCw,
   ScanText,
   Search,
+  Send,
   Sparkles,
   StickyNote,
   Trash2,
@@ -24,8 +26,10 @@ import {
 } from '../../services/storage/pdfRepository';
 import { translateText } from '../../services/translation/translationService';
 import { useAppStore } from '../../stores/useAppStore';
+import { useWorkspaceStore } from '../../stores/useWorkspaceStore';
 import type { TranslationResult } from '../../types/dictionary';
 import type { PdfNote, PdfPageAnnotation, PdfRecord } from '../../types/pdf';
+import type { TransferPayload } from '../../types/workspace';
 import { createId } from '../../utils/id';
 import { AiStudyDrawer } from '../ai-assistant/AiStudyDrawer';
 import { TranslateCard } from '../smart-translate/TranslateCard';
@@ -33,6 +37,7 @@ import { StylusDiagnosticsPanel } from '../stylus/components/StylusDiagnosticsPa
 import { StylusToolbar } from '../stylus/components/StylusToolbar';
 import { StylusCanvas, type StylusCanvasHandle } from '../stylus/engine/StylusCanvas';
 import type { Stroke } from '../stylus/engine/types';
+import { NEXORA_TRANSFER_MIME, serializeTransferPayload } from '../workspace/transfer';
 import { exportAnnotatedPdf } from './exportAnnotatedPdf';
 import { extractPageTextSpans, loadPdfDocument, type TextSpanItem } from './pdfLoader';
 
@@ -42,6 +47,11 @@ interface PdfViewerProps {
   onBack: () => void;
   onUpdateRecord: (updated: PdfRecord) => void;
   onBackupAnnotationsToDrive?: () => void;
+  initialPage?: number;
+  compact?: boolean;
+  hideBackButton?: boolean;
+  onPageChange?: (pageNumber: number) => void;
+  onTransferContent?: (payload: TransferPayload) => void;
 }
 
 export function PdfViewer({
@@ -50,14 +60,19 @@ export function PdfViewer({
   onBack,
   onUpdateRecord,
   onBackupAnnotationsToDrive,
+  initialPage,
+  compact = false,
+  hideBackButton = false,
+  onPageChange,
+  onTransferContent,
 }: PdfViewerProps) {
   const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const stylusRef = useRef<StylusCanvasHandle | null>(null);
   const ocrCacheRef = useRef<Map<number, OcrWordBox[]>>(new Map());
 
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
-  const [pageIdx, setPageIdx] = useState(0);
-  const [scale, setScale] = useState(1.25);
+  const [pageIdx, setPageIdx] = useState(Math.max(0, (initialPage ?? 1) - 1));
+  const [scale, setScale] = useState(compact ? 1.0 : 1.25);
   const [pageSize, setPageSize] = useState({ width: 760, height: 1020 });
   const [textSpans, setTextSpans] = useState<TextSpanItem[]>([]);
   const [ocrWords, setOcrWords] = useState<OcrWordBox[]>([]);
@@ -79,6 +94,7 @@ export function PdfViewer({
   const [translateError, setTranslateError] = useState<string | null>(null);
   const [translationResult, setTranslationResult] = useState<TranslationResult | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
+  const [transferToast, setTransferToast] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchHits, setSearchHits] = useState<number[]>([]);
@@ -89,6 +105,7 @@ export function PdfViewer({
   const translateProxyUrl = useAppStore((s) => s.translateProxyUrl);
   const aiProxyUrl = useAppStore((s) => s.aiProxyUrl);
   const aiModel = useAppStore((s) => s.aiModel);
+  const setPendingTransfer = useWorkspaceStore((s) => s.setPendingTransfer);
 
   const virtualPages =
     record.virtualPages && record.virtualPages.length > 0
@@ -99,7 +116,18 @@ export function PdfViewer({
   const activeRotation = record.rotations?.[pageIdx] ?? 0;
   const annPageNumber = pageIdx + 1;
 
-  // Load PDF.js document lazily
+  // Sync external initialPage updates (e.g., jumping from a source link or search result)
+  useEffect(() => {
+    if (initialPage && initialPage >= 1 && initialPage <= virtualPages.length) {
+      setPageIdx(initialPage - 1);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPage, record.id]);
+
+  useEffect(() => {
+    onPageChange?.(annPageNumber);
+  }, [annPageNumber, onPageChange]);
+
   useEffect(() => {
     let active = true;
     loadPdfDocument(pdfBytes)
@@ -126,14 +154,12 @@ export function PdfViewer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pdfBytes]);
 
-  // Render active PDF page + text layer
   useEffect(() => {
     if (!pdfDoc) return;
     let cancelled = false;
 
     const render = async () => {
       if (activeOrigPage === 0) {
-        // Blank inserted note page
         const canvas = pdfCanvasRef.current;
         if (canvas) {
           canvas.width = 760;
@@ -184,7 +210,6 @@ export function PdfViewer({
     };
   }, [pdfDoc, activeOrigPage, scale, activeRotation]);
 
-  // Load independent annotation layer from IndexedDB
   useEffect(() => {
     let active = true;
     loadPdfPageAnnotation(record.id, annPageNumber).then((ann) => {
@@ -206,6 +231,48 @@ export function PdfViewer({
     },
     [annotation, persistAnnotation]
   );
+
+  const buildSourceRef = () => ({
+    sourceType: 'pdf' as const,
+    sourceId: record.id,
+    sourceTitle: record.title,
+    sourcePage: annPageNumber,
+    driveFileId: record.driveFileId,
+    copiedAt: Date.now(),
+  });
+
+  const emitTransfer = (payload: TransferPayload, message: string) => {
+    setPendingTransfer(payload);
+    onTransferContent?.(payload);
+    setTransferToast(message);
+    window.setTimeout(() => setTransferToast(null), 2400);
+  };
+
+  const handleSnapshotPageToTransfer = () => {
+    const canvas = pdfCanvasRef.current;
+    if (!canvas) return;
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+    emitTransfer(
+      {
+        kind: 'image',
+        dataUrl,
+        sourceRef: buildSourceRef(),
+      },
+      'Sayfa görseli aktarıma hazırlandı — Defterde "Yapıştır" deyin.'
+    );
+  };
+
+  const handleSendTextToTransfer = () => {
+    if (!selectedText.trim()) return;
+    emitTransfer(
+      {
+        kind: 'text',
+        text: selectedText.trim(),
+        sourceRef: buildSourceRef(),
+      },
+      'Seçili metin aktarıma hazırlandı — Defterde "Yapıştır" deyin.'
+    );
+  };
 
   const runTranslate = async (wordOrPhrase: string, context?: string) => {
     const clean = wordOrPhrase.trim();
@@ -323,142 +390,116 @@ export function PdfViewer({
 
   return (
     <div className="nx-notebook">
-      {/* Top PDF Control Bar */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 8,
+          gap: 6,
           flexWrap: 'wrap',
-          padding: '8px 14px',
+          padding: '6px 10px',
           background: 'var(--nx-bg-surface)',
           borderBottom: '1px solid var(--nx-border)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <button type="button" className="nx-btn nx-btn-secondary" style={{ height: 32 }} onClick={onBack}>
-            ← PDF Listesi
-          </button>
-          <span style={{ fontWeight: 600, fontSize: 13.5, maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {!hideBackButton && (
+            <button type="button" className="nx-btn nx-btn-secondary" style={{ height: 30, fontSize: 12 }} onClick={onBack}>
+              ← Liste
+            </button>
+          )}
+          <span style={{ fontWeight: 600, fontSize: 12.5, maxWidth: compact ? 130 : 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {record.title}
-          </span>
-          <span className="nx-badge nx-badge-accent">
-            {record.source === 'google-drive' ? 'Google Drive' : 'Yerel'}
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-          <button type="button" className="nx-icon-btn" style={{ width: 32, height: 32 }} onClick={() => setPageIdx((i) => Math.max(0, i - 1))} disabled={pageIdx === 0}>
-            <ChevronLeft size={16} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'wrap' }}>
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => setPageIdx((i) => Math.max(0, i - 1))} disabled={pageIdx === 0}>
+            <ChevronLeft size={15} />
           </button>
-          <span style={{ fontSize: 12.5, fontWeight: 600, minWidth: 56, textAlign: 'center' }}>
-            {pageIdx + 1} / {virtualPages.length}
+          <span style={{ fontSize: 12, fontWeight: 600, minWidth: 44, textAlign: 'center' }}>
+            {pageIdx + 1}/{virtualPages.length}
           </span>
-          <button type="button" className="nx-icon-btn" style={{ width: 32, height: 32 }} onClick={() => setPageIdx((i) => Math.min(virtualPages.length - 1, i + 1))} disabled={pageIdx >= virtualPages.length - 1}>
-            <ChevronRight size={16} />
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => setPageIdx((i) => Math.min(virtualPages.length - 1, i + 1))} disabled={pageIdx >= virtualPages.length - 1}>
+            <ChevronRight size={15} />
           </button>
-
-          <button type="button" className="nx-icon-btn" style={{ width: 32, height: 32 }} onClick={() => setScale((s) => Math.max(0.6, Number((s - 0.15).toFixed(2))))} title="Uzaklaştır">
-            <ZoomOut size={15} />
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => setScale((s) => Math.max(0.55, Number((s - 0.15).toFixed(2))))}>
+            <ZoomOut size={14} />
           </button>
-          <span style={{ fontSize: 12, minWidth: 42, textAlign: 'center' }}>{Math.round(scale * 100)}%</span>
-          <button type="button" className="nx-icon-btn" style={{ width: 32, height: 32 }} onClick={() => setScale((s) => Math.min(2.5, Number((s + 0.15).toFixed(2))))} title="Yakınlaştır">
-            <ZoomIn size={15} />
+          <span style={{ fontSize: 11.5, minWidth: 36, textAlign: 'center' }}>{Math.round(scale * 100)}%</span>
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => setScale((s) => Math.min(2.5, Number((s + 0.15).toFixed(2))))}>
+            <ZoomIn size={14} />
           </button>
-
-          <button type="button" className="nx-icon-btn" style={{ width: 32, height: 32 }} onClick={handleRotate} title="Sayfayı döndür">
-            <RotateCw size={15} />
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleRotate} title="Döndür">
+            <RotateCw size={14} />
           </button>
-          <button type="button" className="nx-icon-btn" style={{ width: 32, height: 32 }} onClick={handleInsertBlankPage} title="Boş not sayfası ekle">
-            <Plus size={15} />
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleInsertBlankPage} title="Boş sayfa ekle">
+            <Plus size={14} />
           </button>
-          <button type="button" className="nx-icon-btn" style={{ width: 32, height: 32 }} onClick={handleDeleteVirtualPage} disabled={virtualPages.length <= 1} title="Sayfayı gizle">
-            <Trash2 size={15} />
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleDeleteVirtualPage} disabled={virtualPages.length <= 1} title="Sayfayı gizle">
+            <Trash2 size={14} />
           </button>
-          <button type="button" className="nx-icon-btn" style={{ width: 32, height: 32 }} onClick={handleAddNote} title="Yapışkan not ekle">
-            <StickyNote size={15} />
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleAddNote} title="Not ekle">
+            <StickyNote size={14} />
+          </button>
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={handleSnapshotPageToTransfer} title="Sayfayı görsel olarak deftere aktar">
+            <Camera size={14} />
           </button>
           <button
             type="button"
             className={`nx-btn ${smartTranslateActive ? 'nx-btn-primary' : 'nx-btn-secondary'}`}
-            style={{ height: 32, fontSize: 12, padding: '0 10px' }}
+            style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
             onClick={() => setSmartTranslateActive((v) => !v)}
           >
-            <Languages size={14} />
-            <span>Çevir Modu</span>
+            <Languages size={13} />
+            <span>Seç/Çevir</span>
           </button>
-          <button
-            type="button"
-            className="nx-btn nx-btn-secondary"
-            style={{ height: 32, fontSize: 12, padding: '0 10px' }}
-            onClick={() => void handleRunOcr()}
-            disabled={ocrLoading}
-          >
-            <ScanText size={14} />
+          <button type="button" className="nx-btn nx-btn-secondary" style={{ height: 28, fontSize: 11.5, padding: '0 8px' }} onClick={() => void handleRunOcr()} disabled={ocrLoading}>
+            <ScanText size={13} />
             <span>{ocrLoading ? 'OCR...' : 'OCR'}</span>
           </button>
-          <button
-            type="button"
-            className="nx-btn nx-btn-secondary"
-            style={{ height: 32, fontSize: 12, padding: '0 10px' }}
-            onClick={() => setAiOpen(true)}
-          >
-            <Sparkles size={14} />
+          <button type="button" className="nx-btn nx-btn-secondary" style={{ height: 28, fontSize: 11.5, padding: '0 8px' }} onClick={() => setAiOpen(true)}>
+            <Sparkles size={13} />
             <span>AI</span>
           </button>
           {onBackupAnnotationsToDrive && (
-            <button
-              type="button"
-              className="nx-btn nx-btn-secondary"
-              style={{ height: 32, fontSize: 12, padding: '0 10px' }}
-              onClick={onBackupAnnotationsToDrive}
-              title="Açıklamaları Google Drive'a yedekle"
-            >
+            <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={onBackupAnnotationsToDrive} title="Drive'a yedekle">
               <CloudUpload size={14} />
-              <span>Yedekle</span>
             </button>
           )}
-          <button
-            type="button"
-            className="nx-btn nx-btn-primary"
-            style={{ height: 32, fontSize: 12, padding: '0 10px' }}
-            onClick={() => void handleExport()}
-            disabled={exporting}
-          >
+          <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => void handleExport()} disabled={exporting} title="Dışa aktar">
             <Download size={14} />
-            <span>Dışa Aktar</span>
           </button>
         </div>
 
-        {/* Inline PDF Text Search */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && void handleSearch()}
-            placeholder="PDF içinde ara..."
-            style={{
-              height: 30,
-              width: 145,
-              padding: '0 8px',
-              borderRadius: 8,
-              border: '1px solid var(--nx-border-strong)',
-              background: 'var(--nx-bg-surface)',
-              fontSize: 12,
-            }}
-          />
-          <button type="button" className="nx-icon-btn" style={{ width: 30, height: 30 }} onClick={() => void handleSearch()} disabled={searching}>
-            <Search size={14} />
-          </button>
-          {searchHits.length > 0 && (
-            <span style={{ fontSize: 11, color: 'var(--nx-accent-text)' }}>{searchHits.length} sayfa</span>
-          )}
-        </div>
+        {!compact && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && void handleSearch()}
+              placeholder="PDF içinde ara..."
+              style={{
+                height: 28,
+                width: 135,
+                padding: '0 8px',
+                borderRadius: 7,
+                border: '1px solid var(--nx-border-strong)',
+                background: 'var(--nx-bg-surface)',
+                fontSize: 12,
+              }}
+            />
+            <button type="button" className="nx-icon-btn" style={{ width: 28, height: 28 }} onClick={() => void handleSearch()} disabled={searching}>
+              <Search size={13} />
+            </button>
+            {searchHits.length > 0 && (
+              <span style={{ fontSize: 11, color: 'var(--nx-accent-text)' }}>{searchHits.length} sayfa</span>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Stylus Drawing Toolbar */}
       <StylusToolbar
         showTemplates={false}
         onUndo={() => stylusRef.current?.undo()}
@@ -468,16 +509,31 @@ export function PdfViewer({
         onDeleteSelected={() => stylusRef.current?.deleteSelected()}
       />
 
+      {transferToast && (
+        <div className="nx-cap-note" style={{ margin: '0 12px 6px' }}>
+          {transferToast}
+        </div>
+      )}
+
       {viewerError && (
-        <div style={{ margin: '0 16px 8px', padding: '8px 12px', borderRadius: 10, background: 'var(--nx-danger-soft)', color: 'var(--nx-danger)', fontSize: 12.5 }}>
+        <div style={{ margin: '0 12px 6px', padding: '8px 12px', borderRadius: 10, background: 'var(--nx-danger-soft)', color: 'var(--nx-danger)', fontSize: 12.5 }}>
           {viewerError}
         </div>
       )}
 
-      {/* Floating selection quick-action bar */}
       {selectedText && (
         <div
           className="nx-card"
+          draggable
+          onDragStart={(e) => {
+            const payload: TransferPayload = {
+              kind: 'text',
+              text: selectedText,
+              sourceRef: buildSourceRef(),
+            };
+            e.dataTransfer.setData(NEXORA_TRANSFER_MIME, serializeTransferPayload(payload));
+            e.dataTransfer.setData('text/plain', selectedText);
+          }}
           style={{
             position: 'fixed',
             bottom: 20,
@@ -486,42 +542,32 @@ export function PdfViewer({
             zIndex: 55,
             display: 'flex',
             alignItems: 'center',
-            gap: 8,
-            padding: '8px 12px',
+            gap: 6,
+            padding: '7px 10px',
             boxShadow: 'var(--nx-shadow-md)',
+            cursor: 'grab',
           }}
         >
-          <span style={{ fontSize: 12, maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span style={{ fontSize: 12, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             “{selectedText}”
           </span>
-          <button
-            type="button"
-            className="nx-btn nx-btn-primary"
-            style={{ height: 28, fontSize: 12 }}
-            onClick={() => void runTranslate(selectedText)}
-          >
+          <button type="button" className="nx-btn nx-btn-primary" style={{ height: 28, fontSize: 11.5 }} onClick={handleSendTextToTransfer}>
+            <Send size={12} />
+            <span>Aktar</span>
+          </button>
+          <button type="button" className="nx-btn nx-btn-secondary" style={{ height: 28, fontSize: 11.5 }} onClick={() => void runTranslate(selectedText)}>
             Çevir
           </button>
-          <button
-            type="button"
-            className="nx-btn nx-btn-secondary"
-            style={{ height: 28, fontSize: 12 }}
-            onClick={() => setAiOpen(true)}
-          >
-            AI ile Çalış
+          <button type="button" className="nx-btn nx-btn-secondary" style={{ height: 28, fontSize: 11.5 }} onClick={() => setAiOpen(true)}>
+            AI
           </button>
         </div>
       )}
 
-      {/* Scrollable PDF Page + Text Layer + Transparent Stylus Overlay */}
       <div className="nx-stage" onMouseUp={handleTextSelectionCapture} onTouchEnd={handleTextSelectionCapture}>
-        <div
-          className="nx-page-frame"
-          style={{ width: pageSize.width, height: pageSize.height, position: 'relative' }}
-        >
+        <div className="nx-page-frame" style={{ width: pageSize.width, height: pageSize.height, position: 'relative' }}>
           <canvas ref={pdfCanvasRef} style={{ display: 'block', width: pageSize.width, height: pageSize.height }} />
 
-          {/* Text layer (selectable & tap-to-translate when Smart Translate is active) */}
           <div
             style={{
               position: 'absolute',
@@ -538,7 +584,7 @@ export function PdfViewer({
                 onClick={(e) => {
                   if (!smartTranslateActive) return;
                   e.stopPropagation();
-                  void runTranslate(span.str);
+                  setSelectedText(span.str);
                 }}
                 style={{
                   position: 'absolute',
@@ -546,25 +592,23 @@ export function PdfViewer({
                   top: span.y,
                   fontSize: span.fontSize,
                   lineHeight: 1,
-                  color: smartTranslateActive ? 'transparent' : 'transparent',
+                  color: 'transparent',
                   cursor: smartTranslateActive ? 'pointer' : 'text',
                   whiteSpace: 'pre',
-                  background: smartTranslateActive ? 'rgba(37, 99, 235, 0.06)' : 'transparent',
+                  background: smartTranslateActive ? 'rgba(37, 99, 235, 0.08)' : 'transparent',
                   borderRadius: 2,
                 }}
-                title={smartTranslateActive ? `"${span.str}" çevir` : undefined}
               >
                 {span.str}
               </span>
             ))}
 
-            {/* OCR fallback word boxes */}
             {textSpans.length === 0 &&
               ocrWords.map((w, idx) => (
                 <button
                   key={`ocr-${idx}`}
                   type="button"
-                  onClick={() => void runTranslate(w.text)}
+                  onClick={() => setSelectedText(w.text)}
                   style={{
                     position: 'absolute',
                     left: w.x / Math.min(window.devicePixelRatio || 1, 2),
@@ -574,12 +618,10 @@ export function PdfViewer({
                     background: smartTranslateActive ? 'rgba(14, 165, 233, 0.14)' : 'transparent',
                     borderRadius: 2,
                   }}
-                  title={`OCR: "${w.text}"`}
                 />
               ))}
           </div>
 
-          {/* Transparent Apple Pencil annotation layer */}
           <StylusCanvas
             ref={stylusRef}
             pageId={`${record.id}-p${annPageNumber}`}
@@ -593,7 +635,6 @@ export function PdfViewer({
             onSelectionChange={setSelectedStrokesCount}
           />
 
-          {/* Sticky PDF Notes */}
           {annotation.notes.map((note) => (
             <div
               key={note.id}
@@ -634,13 +675,8 @@ export function PdfViewer({
         }}
       />
 
-      <AiStudyDrawer
-        open={aiOpen}
-        initialText={selectedText}
-        onClose={() => setAiOpen(false)}
-      />
-
-      <StylusDiagnosticsPanel />
+      <AiStudyDrawer open={aiOpen} initialText={selectedText} onClose={() => setAiOpen(false)} />
+      {!compact && <StylusDiagnosticsPanel />}
     </div>
   );
 }
